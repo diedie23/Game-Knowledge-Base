@@ -46,7 +46,7 @@ All endpoints except health and webhook require:
 - `GET /api/schedule?module=模块名`
 - `GET /api/schedule?owner=人员名`
 - `GET /api/schedule?stage=交互`
-- `GET /api/summary`
+- `GET /api/summary`\n- `GET /api/capacities`\n- `POST /api/capacities` (save per-person, per-stage capacity settings)
 - `POST /api/sync`
 
 Webhook:
