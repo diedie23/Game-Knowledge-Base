@@ -8,5 +8,5 @@ database_name = "ux-schedule"
 database_id = "REPLACE_WITH_D1_DATABASE_ID"
 migrations_dir = "migrations"
 
-[triggers]
+[vars]\nTAPD_API_BASE = "https://apiv2.tapd.woa.com"\n\n[triggers]
 crons = ["*/30 * * * *"]
