@@ -55,7 +55,7 @@ function normalizeStory(item, workspaceId) {
 }
 
 async function tapdGet(path, params, env) {
-  const url = new URL(`https://api.tapd.cn${path}`);
+  const url = new URL(`${env.TAPD_API_BASE || "https://apiv2.tapd.woa.com"}${path}`);
   Object.entries(params).forEach(([k, v]) => url.searchParams.set(k, String(v)));
   const credentials = btoa(`${env.TAPD_API_USER}:${env.TAPD_API_TOKEN}`);
   const response = await fetch(url, {
@@ -164,7 +164,42 @@ export default {
         return json({ people: people.results || [], modules: modules.results || [], stages: stages.results || [], lastSync });
       }
 
-      if (url.pathname === "/api/sync" && request.method === "POST") {
+
+      if (url.pathname === "/api/capacities" && request.method === "GET") {
+        const { results } = await env.DB.prepare(
+          "SELECT owner, stage, days_per_week, availability_ratio, capacity_factor, updated_at FROM resource_capacity ORDER BY owner, stage"
+        ).all();
+        return json({ capacities: results || [] });
+      }
+
+      if (url.pathname === "/api/capacities" && request.method === "POST") {
+        const body = await request.json();
+        if (!Array.isArray(body?.capacities)) return json({ error: "capacities 必须是数组" }, 400);
+        const statements = [];
+        for (const item of body.capacities) {
+          const owner = String(item?.owner || "").trim();
+          const stage = String(item?.stage || "").trim();
+          if (!owner || !stage) return json({ error: "每条产能配置都必须包含 owner 和 stage" }, 400);
+          const days = Number(item.days_per_week ?? 5);
+          const ratio = Number(item.availability_ratio ?? 0.8);
+          const factor = Number(item.capacity_factor ?? 1);
+          if (![days, ratio, factor].every(Number.isFinite) || days < 0 || days > 7 || ratio < 0 || ratio > 1 || factor <= 0 || factor > 2) {
+            return json({ error: "产能参数超出范围：days_per_week 0-7、availability_ratio 0-1、capacity_factor 0-2" }, 400);
+          }
+          statements.push(env.DB.prepare(`
+            INSERT INTO resource_capacity (owner, stage, days_per_week, availability_ratio, capacity_factor, updated_at)
+            VALUES (?, ?, ?, ?, ?, datetime('now'))
+            ON CONFLICT(owner, stage) DO UPDATE SET
+              days_per_week=excluded.days_per_week,
+              availability_ratio=excluded.availability_ratio,
+              capacity_factor=excluded.capacity_factor,
+              updated_at=datetime('now')
+          `).bind(owner, stage, days, ratio, factor));
+        }
+        if (statements.length) await env.DB.batch(statements);
+        return json({ saved: statements.length });
+      }
+\n      if (url.pathname === "/api/sync" && request.method === "POST") {
         return json({ runs: await handleSync(env) });
       }
       return json({ error: "Not found" }, 404);
