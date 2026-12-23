@@ -1,0 +1,12 @@
+name = "ux-schedule-api"
+main = "src/worker.js"
+compatibility_date = "2026-12-23"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "ux-schedule"
+database_id = "REPLACE_WITH_D1_DATABASE_ID"
+migrations_dir = "migrations"
+
+[vars]\nTAPD_API_BASE = "https://apiv2.tapd.woa.com"\n\n[triggers]
+crons = ["*/30 * * * *"]
