@@ -36,3 +36,15 @@ CREATE TABLE IF NOT EXISTS webhook_events (
   payload_json TEXT NOT NULL,
   received_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
+
+CREATE TABLE IF NOT EXISTS resource_capacity (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  owner TEXT NOT NULL,
+  stage TEXT NOT NULL,
+  days_per_week REAL NOT NULL DEFAULT 5,
+  availability_ratio REAL NOT NULL DEFAULT 0.8,
+  capacity_factor REAL NOT NULL DEFAULT 1,
+  updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+  UNIQUE(owner, stage)
+);
+CREATE INDEX IF NOT EXISTS idx_resource_capacity_owner ON resource_capacity(owner);
