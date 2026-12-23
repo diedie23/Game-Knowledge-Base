@@ -27,14 +27,14 @@ It does not yet calculate authoritative delivery dates. Before that, the team mu
 2. In this directory, run `wrangler login`.
 3. Create the D1 database: `wrangler d1 create ux-schedule`.
 4. Copy the returned database ID into `wrangler.toml`.
-5. Apply schema: `wrangler d1 execute ux-schedule --file=./migrations/0001_initial.sql`.
-6. Add secrets:
+5. Set the TAPD API host in `wrangler.toml` under `[vars] TAPD_API_BASE`. For the Tencent internal TAPD deployment already used by this project, use `https://apiv2.tapd.woa.com`; for public TAPD, use `https://api.tapd.cn`.\n6. Apply schema: `wrangler d1 execute ux-schedule --file=./migrations/0001_initial.sql`.
+7. Add secrets:
    - `wrangler secret put TEAM_ACCESS_TOKEN`
    - `wrangler secret put TAPD_API_USER`
    - `wrangler secret put TAPD_API_TOKEN`
    - `wrangler secret put TAPD_WORKSPACE_IDS` (workspace IDs separated by commas)
    - `wrangler secret put TAPD_WEBHOOK_TOKEN`
-7. Deploy: `wrangler deploy`.
+8. Deploy: `wrangler deploy`.
 
 ## API
 
@@ -55,7 +55,7 @@ Webhook:
 
 The webhook receiver intentionally only records the payload for now. TAPD webhook event formats differ by event type; map the real payload after a sample event is captured. Scheduled sync remains the source of truth until then.
 
-## Frontend configuration
+## Frontend page\n\nThe static team dashboard is added at `project-manager-v2/public/ux-schedule.html`. After the Vite build is published, open `/Game-Knowledge-Base/project-manager-v2/ux-schedule.html`. It provides module/person/stage filters, task list, workload overview, and per-person/per-stage capacity configuration. The API URL and team token are entered by the user and kept in session storage; they are not embedded in the public HTML.\n\n## Frontend configuration
 
 Set the Vite build variable `VITE_SCHEDULE_API_URL` to the deployed Worker URL and `VITE_SCHEDULE_API_TOKEN` to the team read token. For a real team deployment, do not bake a long-lived shared secret into a public GitHub Pages bundle. Prefer Cloudflare Access or a short-lived login/session endpoint before enabling broad team access. The token-based endpoint is suitable for private testing only, not a production public frontend.
 
