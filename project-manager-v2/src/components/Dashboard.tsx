@@ -11,8 +11,8 @@ import { getEffectiveStatus } from '../types/resource';
 import { getRoleBadgeStyle } from '../constants/theme';
 import EmptyState from './common/EmptyState';
 import { isTaskCancelled, isTaskCompleted, isTaskDueToday, isTaskOverdue, isTaskTerminal } from '../utils/taskState';
-import { buildResourceAliasIndex, dedupeResourcesForDisplay } from '../utils/resourceDedup';
-import { formatResourceDisplayName } from '../utils/resourceDisplay';
+import { buildCanonicalResourceIdIndex, buildResourceAliasIndex, dedupeResourcesForDisplay } from '../utils/resourceDedup';
+import { formatResourceDisplayName, formatResourceShortName } from '../utils/resourceDisplay';
 import { DashboardTapdPlanner } from './DashboardTapdPlanner';
 import { DashboardDemandRisks } from './DashboardDemandRisks';
 import { DashboardWeeklyReport } from './DashboardWeeklyReport';
@@ -54,11 +54,22 @@ export function Dashboard() {
   );
   const projectCalendar: ProjectCalendarConfig | undefined = project?.calendarConfig;
   const resources = useLiveQuery(() => db.resources.toArray()) || [];
-  const resourceById = useMemo(
-    () => new Map(resources.filter(resource => resource.id !== undefined).map(resource => [resource.id!, resource])),
-    [resources],
-  );
+  const resourceById = useMemo(() => {
+    const visibleResources = dedupeResourcesForDisplay(resources);
+    const canonicalResourceIdById = buildCanonicalResourceIdIndex(resources);
+    const visibleById = new Map(visibleResources.filter(resource => resource.id !== undefined).map(resource => [resource.id!, resource]));
+    const result = new Map<number, typeof resources[number]>();
+    resources.forEach(resource => {
+      if (resource.id === undefined) return;
+      result.set(resource.id, visibleById.get(canonicalResourceIdById.get(resource.id) || resource.id) || resource);
+    });
+    return result;
+  }, [resources]);
   const capacities = useLiveQuery(() => db.resourceCapacities.toArray()) || [];
+  const configuredCapacityCount = useMemo(() => {
+    const canonicalResourceIdById = buildCanonicalResourceIdIndex(resources);
+    return new Set(capacities.map(capacity => canonicalResourceIdById.get(capacity.resourceId) || capacity.resourceId)).size;
+  }, [capacities, resources]);
   const moduleStaffingAssignments = useLiveQuery(
     () => selectedProjectId != null
       ? db.moduleStaffingAssignments.where('projectId').equals(selectedProjectId).toArray()
@@ -537,7 +548,7 @@ export function Dashboard() {
     },
     {
       label: '容量预测',
-      detail: `${capacities.length}/${resources.filter(resource => resource.status !== 'departed').length} 名成员已配置容量`,
+      detail: `${configuredCapacityCount}/${dedupeResourcesForDisplay(resources.filter(resource => resource.status !== 'departed')).length} 名成员已配置容量`,
       status: resources.length > 0 ? '已启用' : '待配置',
       tone: resources.length > 0 ? 'violet' : 'gray',
       icon: Gauge,
@@ -908,7 +919,7 @@ export function Dashboard() {
                             </span>
                             {task.assigneeIds?.map((id: number) => {
                               const res = resourceById.get(id);
-return res ? <Avatar key={id} name={res.name} avatar={res.avatar} size="xs" type={(res as any).type || 'internal'} avatarStyle={(res as any).avatarStyle} role={res.role} /> : null;
+return res ? <Avatar key={id} name={formatResourceShortName(res)} avatar={res.avatar} size="xs" type={(res as any).type || 'internal'} avatarStyle={(res as any).avatarStyle} role={res.role} /> : null;
                             })}
                           </div>
                         </div>
@@ -959,7 +970,7 @@ return res ? <Avatar key={id} name={res.name} avatar={res.avatar} size="xs" type
                                     </span>
                                     {task.assigneeIds?.map((id: number) => {
                                       const res = resourceById.get(id);
-return res ? <Avatar key={id} name={res.name} avatar={res.avatar} size="xs" type={(res as any).type || 'internal'} avatarStyle={(res as any).avatarStyle} role={res.role} /> : null;
+return res ? <Avatar key={id} name={formatResourceShortName(res)} avatar={res.avatar} size="xs" type={(res as any).type || 'internal'} avatarStyle={(res as any).avatarStyle} role={res.role} /> : null;
                                     })}
                                   </div>
                                 </div>
@@ -1027,7 +1038,7 @@ return res ? <Avatar key={id} name={res.name} avatar={res.avatar} size="xs" type
                     <div className="flex -space-x-2 shrink-0">
                       {task.assigneeIds?.map((id: number) => {
                         const res = resourceById.get(id);
-return res ? <Avatar key={id} name={res.name} avatar={res.avatar} size="xs" type={(res as any).type || 'internal'} avatarStyle={(res as any).avatarStyle} role={res.role} /> : null;
+return res ? <Avatar key={id} name={formatResourceShortName(res)} avatar={res.avatar} size="xs" type={(res as any).type || 'internal'} avatarStyle={(res as any).avatarStyle} role={res.role} /> : null;
                       })}
                     </div>
                   </div>
@@ -1068,7 +1079,7 @@ return res ? <Avatar key={id} name={res.name} avatar={res.avatar} size="xs" type
                             <div className="flex -space-x-2 shrink-0">
                               {task.assigneeIds?.map((id: number) => {
                                 const res = resourceById.get(id);
-return res ? <Avatar key={id} name={res.name} avatar={res.avatar} size="xs" type={(res as any).type || 'internal'} avatarStyle={(res as any).avatarStyle} role={res.role} /> : null;
+return res ? <Avatar key={id} name={formatResourceShortName(res)} avatar={res.avatar} size="xs" type={(res as any).type || 'internal'} avatarStyle={(res as any).avatarStyle} role={res.role} /> : null;
                               })}
                             </div>
                           </div>

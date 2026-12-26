@@ -10,6 +10,8 @@ import { auditTaskDataQuality, getScheduleGate } from '../services/dataQualitySe
 import { buildTaskHierarchyIndex } from '../utils/taskHierarchy';
 import type { ScheduleSnapshotRecommendation } from '../services/scheduleSnapshotService';
 import { getTaskAssigneeIds, getTaskOwnerTokens, hasTaskAssignee } from '../utils/taskAssignee';
+import { buildCanonicalResourceIdIndex, dedupeResourcesForDisplay } from '../utils/resourceDedup';
+import { formatResourceShortName } from '../utils/resourceDisplay';
 
 interface Props {
   tasks: Task[];
@@ -154,7 +156,17 @@ export function DashboardTapdPlanner({ tasks, resources, capacities, moduleStaff
     blocked: planningEntries.filter(item => item.tags.includes('blocked') || item.tags.includes('dependency')).length,
     unassigned: planningEntries.filter(item => item.tags.includes('unassigned')).length,
   }), [planningEntries]);
-  const resourceById = useMemo(() => new Map(resources.filter(resource => resource.id).map(resource => [resource.id!, resource])), [resources]);
+  const resourceById = useMemo(() => {
+    const visibleResources = dedupeResourcesForDisplay(resources);
+    const canonicalResourceIdById = buildCanonicalResourceIdIndex(resources);
+    const visibleById = new Map(visibleResources.filter(resource => resource.id).map(resource => [resource.id!, resource]));
+    const result = new Map<number, Resource>();
+    resources.forEach(resource => {
+      if (!resource.id) return;
+      result.set(resource.id, visibleById.get(canonicalResourceIdById.get(resource.id) || resource.id) || resource);
+    });
+    return result;
+  }, [resources]);
 
   const locateInGantt = (task: Task) => {
     if (task.id) setHighlightedTaskIds([task.id]);
@@ -426,7 +438,10 @@ export function DashboardTapdPlanner({ tasks, resources, capacities, moduleStaff
         {items.map(item => {
           const style = LEVEL_STYLE[item.level];
           const suggestion = item.suggestion!;
-          const assignees = getTaskAssigneeIds(item.task).map(id => resourceById.get(id)?.name || `#${id}`).join('、')
+          const assignees = getTaskAssigneeIds(item.task).map(id => {
+            const resource = resourceById.get(id);
+            return resource ? formatResourceShortName(resource) : `#${id}`;
+          }).join('、')
             || getTaskOwnerTokens(item.task.tapdOwner).join('、')
             || '未匹配处理人';
           const isSelected = !!item.task.id && selectedIds.has(item.task.id);

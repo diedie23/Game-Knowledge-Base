@@ -10,6 +10,8 @@ import { relatedCheckpointLabel, resourceStage, taskStage, taskStatus, type Core
 import { getTaskAssigneeIds, hasTaskAssignee } from '../utils/taskAssignee';
 import { assessTaskRisk, buildTaskRiskContext, type RiskLevel, type RiskTag } from './workloadService';
 import { getModuleStaffingMatch } from './moduleStaffingService';
+import { buildCanonicalResourceIdIndex, canonicalizeResourceIds, dedupeResourcesForDisplay } from '../utils/resourceDedup';
+import { formatResourceShortName } from '../utils/resourceDisplay';
 
 export interface TapdScheduleAlternative {
   resource: Resource;
@@ -369,14 +371,30 @@ function candidateType(task: Task, currentResources: Resource[]): Resource['type
   return types.length === 1 ? types[0] : undefined;
 }
 
+function buildCanonicalResourceMap(resources: Resource[]): Map<number, Resource> {
+  const visibleResources = dedupeResourcesForDisplay(resources);
+  const canonicalResourceIdById = buildCanonicalResourceIdIndex(resources);
+  const visibleById = new Map(visibleResources.filter(resource => resource.id).map(resource => [resource.id!, resource]));
+  const result = new Map<number, Resource>();
+  resources.forEach(resource => {
+    if (!resource.id) return;
+    result.set(resource.id, visibleById.get(canonicalResourceIdById.get(resource.id) || resource.id) || resource);
+  });
+  return result;
+}
+
 function matchingResources(task: Task, resources: Resource[]): Resource[] {
-  const resourceById = new Map(resources.filter(resource => resource.id).map(resource => [resource.id!, resource]));
-  const currentResources = getTaskAssigneeIds(task).map(id => resourceById.get(id)).filter((resource): resource is Resource => !!resource);
+  const visibleResources = dedupeResourcesForDisplay(resources);
+  const canonicalResourceIdById = buildCanonicalResourceIdIndex(resources);
+  const resourceById = new Map(visibleResources.filter(resource => resource.id).map(resource => [resource.id!, resource]));
+  const currentResources = canonicalizeResourceIds(getTaskAssigneeIds(task), resources)
+    .map(id => resourceById.get(canonicalResourceIdById.get(id) || id))
+    .filter((resource): resource is Resource => !!resource);
   const expectedStage = taskStage(task, resources);
   const currentRoles = [...new Set(currentResources.map(resource => (resource.role || '').trim().toLowerCase()).filter(Boolean))];
   const expectedRole = expectedStage ? undefined : currentRoles.length === 1 ? currentRoles[0] : undefined;
   const expectedType = candidateType(task, currentResources);
-  return resources
+  return visibleResources
     .filter(resource => resource.id && resource.status !== 'departed')
     .filter(resource => expectedType ? resource.type === expectedType : resource.type !== 'cp')
     .filter(resource => expectedStage
@@ -449,20 +467,30 @@ export function buildTapdScheduleSuggestion(
   calendarConfig: ProjectCalendarConfig = DEFAULT_PROJECT_CALENDAR,
   moduleStaffingAssignments: ModuleStaffingAssignment[] = [],
 ): TapdScheduleSuggestion {
-  const scheduleScenario = scenario || createScheduleScenario(tasks, resources, capacities, today, calendarConfig);
-  const context = planningContext || buildTapdPlanningContext(tasks);
+  const visibleResources = dedupeResourcesForDisplay(resources);
+  const canonicalResourceIdById = buildCanonicalResourceIdIndex(resources);
+  const normalizedTasks = tasks.map(item => item.assigneeIds?.length
+    ? { ...item, assigneeIds: canonicalizeResourceIds(item.assigneeIds, resources) }
+    : item);
+  const normalizedTask = task.assigneeIds?.length
+    ? { ...task, assigneeIds: canonicalizeResourceIds(task.assigneeIds, resources) }
+    : task;
+  const scheduleScenario = scenario || createScheduleScenario(normalizedTasks, visibleResources, capacities, today, calendarConfig);
+  const context = planningContext || buildTapdPlanningContext(normalizedTasks);
   const effectiveCalendar = scheduleScenario.calendarConfig;
-  const resourceById = new Map(resources.filter(resource => resource.id).map(resource => [resource.id!, resource]));
-  const currentResources = getTaskAssigneeIds(task).map(id => resourceById.get(id)).filter((resource): resource is Resource => !!resource);
+  const resourceById = new Map(visibleResources.filter(resource => resource.id).map(resource => [resource.id!, resource]));
+  const currentResources = getTaskAssigneeIds(normalizedTask)
+    .map(id => resourceById.get(canonicalResourceIdById.get(id) || id))
+    .filter((resource): resource is Resource => !!resource);
   const currentResource = currentResources[0];
-  const effort = estimateTaskEffort(task, tasks, resources, effectiveCalendar);
+  const effort = estimateTaskEffort(normalizedTask, normalizedTasks, visibleResources, effectiveCalendar);
   const currentDailyHours = currentResource ? getResourceDailyHours(currentResource, scheduleScenario) : 8;
   const currentDuration = taskDurationDays(task, effort.hours, currentDailyHours, 20, effectiveCalendar);
   const todayStart = startOfDay(today);
   const currentStart = task.startDate ? startOfDay(task.startDate) : todayStart;
   const currentEnd = task.endDate ? startOfDay(task.endDate) : periodFrom(currentStart, currentDuration, effectiveCalendar)[1];
   const currentMetrics = currentResource
-    ? slotMetrics(currentResource, task, tasks, currentStart, currentEnd, effort.hours / currentDuration, scheduleScenario, context)
+    ? slotMetrics(currentResource, normalizedTask, normalizedTasks, currentStart, currentEnd, effort.hours / currentDuration, scheduleScenario, context)
     : { activeCount: 0, peakUtilization: 0, overCapacity: false, minimumAvailableHours: 0, availableWorkingDays: 0 };
   const currentConflictCount = currentMetrics.activeCount;
   const expectedType = candidateType(task, currentResources);
@@ -483,7 +511,7 @@ export function buildTapdScheduleSuggestion(
   const preferredStart = !task.startDate || currentEnd < todayStart ? todayStart : currentStart;
   const baseStart = dependency.readyAt && dependency.readyAt > preferredStart ? dependency.readyAt : preferredStart;
 
-  const candidates = resources
+  const candidates = visibleResources
     .filter(resource => resource.id && resource.status !== 'departed')
     .filter(resource => {
       const staffing = getModuleStaffingMatch(staffingTask, expectedStage, resource, moduleStaffingAssignments, today);
@@ -500,11 +528,11 @@ export function buildTapdScheduleSuggestion(
       const duration = taskDurationDays(task, effort.hours, dailyHours, 20, effectiveCalendar);
       const [previewStart, previewEnd] = periodFrom(baseStart, duration, effectiveCalendar);
       if (!isAvailable(resource, previewStart, previewEnd, effectiveCalendar)) return null;
-      const skill = smartAssignService.calcSkillScore(resource, task.title, tasks);
-      const workload = smartAssignService.calcWorkloadScore(resource, tasks.filter(item => item.id !== task.id), previewStart, previewEnd);
-      const availability = smartAssignService.calcAvailabilityScore(resource, tasks.filter(item => item.id !== task.id), previewStart, previewEnd, effectiveCalendar);
+      const skill = smartAssignService.calcSkillScore(resource, normalizedTask.title, normalizedTasks);
+      const workload = smartAssignService.calcWorkloadScore(resource, normalizedTasks.filter(item => item.id !== normalizedTask.id), previewStart, previewEnd);
+      const availability = smartAssignService.calcAvailabilityScore(resource, normalizedTasks.filter(item => item.id !== normalizedTask.id), previewStart, previewEnd, effectiveCalendar);
       const capacity = getScenarioCapacity(resource, scheduleScenario);
-      const previewMetrics = slotMetrics(resource, task, tasks, previewStart, previewEnd, effort.hours / duration, scheduleScenario, context);
+      const previewMetrics = slotMetrics(resource, normalizedTask, normalizedTasks, previewStart, previewEnd, effort.hours / duration, scheduleScenario, context);
       const sameRoleBonus = currentResources.some(current => current.role === resource.role) ? 20 : 0;
       const capacityScore = dailyHours * 4 - previewMetrics.peakUtilization * 40 - Math.max(0, previewMetrics.activeCount - capacity.maxParallelTasks) * 80;
       return { resource, score: skill.score + workload.score + availability.score + sameRoleBonus + capacityScore + staffing.scoreBonus, skill, workload, dailyHours, duration, staffing };
@@ -522,7 +550,7 @@ export function buildTapdScheduleSuggestion(
     : 8;
   const duration = taskDurationDays(task, effort.hours, selectedDailyHours, 20, effectiveCalendar);
   const candidateDailyHours = effort.hours / duration;
-  const [startDate, endDate, suggestedMetrics] = findSuggestedPeriod(selectedResource, task, tasks, baseStart, duration, candidateDailyHours, scheduleScenario, context);
+  const [startDate, endDate, suggestedMetrics] = findSuggestedPeriod(selectedResource, normalizedTask, normalizedTasks, baseStart, duration, candidateDailyHours, scheduleScenario, context);
   const suggestedConflictCount = suggestedMetrics.activeCount;
   const dailyCapacityStatus = getDailyCapacityStatus(suggestedMetrics, duration);
   const parent = getTaskParent(task, context.hierarchy);
@@ -548,8 +576,8 @@ export function buildTapdScheduleSuggestion(
       const alternativeDailyHours = effort.hours / alternativeDuration;
       const [alternativeStart, alternativeEnd, alternativeMetrics] = findSuggestedPeriod(
         candidate.resource,
-        task,
-        tasks,
+        normalizedTask,
+        normalizedTasks,
         baseStart,
         alternativeDuration,
         alternativeDailyHours,
@@ -646,7 +674,10 @@ export function buildBatchTapdScheduleSuggestions(
   moduleStaffingAssignments: ModuleStaffingAssignment[] = [],
 ): Map<number, TapdScheduleSuggestion> {
   const result = new Map<number, TapdScheduleSuggestion>();
-  const scenarioTasks = [...tasks];
+  const planningResources = dedupeResourcesForDisplay(resources);
+  const scenarioTasks = tasks.map(task => task.assigneeIds?.length
+    ? { ...task, assigneeIds: canonicalizeResourceIds(task.assigneeIds, resources) }
+    : task);
   const planningContext = buildTapdPlanningContext(scenarioTasks);
   const itemById = new Map(items.map(item => [item.task.id, item]).filter(([id]) => id !== undefined) as Array<[number, TapdPlanningItem]>);
   const indegree = new Map<number, number>();
@@ -689,7 +720,7 @@ export function buildBatchTapdScheduleSuggestions(
       resources,
       today,
       capacities,
-      createScheduleScenario(scenarioTasks, resources, capacities, today, calendarConfig),
+      createScheduleScenario(scenarioTasks, planningResources, capacities, today, calendarConfig),
       planningContext,
       calendarConfig,
       moduleStaffingAssignments,
@@ -900,7 +931,7 @@ export function buildDemandRiskGroups(
     group.score += LEVEL_SCORE[checkpointLevel] + (overdue ? 30 : 10);
   });
 
-  const resourceById = new Map(resources.filter(resource => resource.id).map(resource => [resource.id!, resource]));
+  const resourceById = buildCanonicalResourceMap(resources);
   return [...groups.values()].map(group => {
     const reasons: string[] = [];
     if (group.overdueCount) reasons.push(`${group.overdueCount} 项逾期`);
@@ -913,8 +944,8 @@ export function buildDemandRiskGroups(
     const owners = new Set<string>();
     groupTasks.forEach(task => {
       (task.assigneeIds || []).forEach(id => {
-        const name = resourceById.get(id)?.name;
-        if (name) owners.add(name);
+        const resource = resourceById.get(id);
+        if (resource) owners.add(formatResourceShortName(resource));
       });
       String(task.tapdOwner || '').split(/[;,，；]/).map(value => value.trim()).filter(Boolean).forEach(value => owners.add(value));
     });
@@ -947,12 +978,13 @@ export function latestTapdSyncAt(tasks: Task[]): number | null {
 }
 
 export function formatTapdAdjustmentChecklist(items: TapdPlanningItem[], resources: Resource[]): string {
-  const resourceById = new Map(resources.filter(resource => resource.id).map(resource => [resource.id!, resource]));
+  const resourceById = buildCanonicalResourceMap(resources);
   const lines = ['# TAPD 排期调整清单', '', `共 ${items.length} 项，按当前风险优先级排列。`, ''];
   items.forEach((item, index) => {
     const assignees = (item.task.assigneeIds || [])
-      .map(id => resourceById.get(id)?.name)
-      .filter(Boolean)
+      .map(id => resourceById.get(id))
+      .filter((resource): resource is Resource => Boolean(resource))
+      .map(formatResourceShortName)
       .join('、') || '未匹配处理人';
     const priority = item.task.tapdPriorityLabel || (item.task.priority === 'high' ? 'P0' : item.task.priority === 'medium' ? 'P1' : item.task.priority === 'low' ? 'P2' : '无');
     const suggestion = item.suggestion;
@@ -964,11 +996,11 @@ export function formatTapdAdjustmentChecklist(items: TapdPlanningItem[], resourc
       `   - 建议动作：${item.actionLabel}`,
       `   - 当前处理人：${assignees}`,
       `   - 当前排期：${item.task.startDate ? item.task.startDate.toLocaleDateString('zh-CN') : '未排期'} → ${item.task.endDate ? item.task.endDate.toLocaleDateString('zh-CN') : '未排期'}`,
-      `   - 建议处理人：${suggestion?.resource?.name || '待人工指定'}`,
+      `   - 建议处理人：${suggestion?.resource ? formatResourceShortName(suggestion.resource) : '待人工指定'}`,
       `   - 建议排期：${suggestion ? `${suggestion.startDate.toLocaleDateString('zh-CN')} → ${suggestion.endDate.toLocaleDateString('zh-CN')}` : '待评估'}`,
       `   - 建议置信度：${suggestion ? `${suggestion.confidence}%` : '待评估'}`,
       `   - 调整依据：${suggestion?.reasons.join('；') || '需结合当前负载人工确认'}`,
-      `   - 替代方案：${suggestion?.alternatives?.length ? suggestion.alternatives.map(alternative => `${alternative.resource.name} ${alternative.startDate.toLocaleDateString('zh-CN')} → ${alternative.endDate.toLocaleDateString('zh-CN')}`).join('；') : '暂无可验证替代方案'}`,
+      `   - 替代方案：${suggestion?.alternatives?.length ? suggestion.alternatives.map(alternative => `${formatResourceShortName(alternative.resource)} ${alternative.startDate.toLocaleDateString('zh-CN')} → ${alternative.endDate.toLocaleDateString('zh-CN')}`).join('；') : '暂无可验证替代方案'}`,
       `   - TAPD：${item.task.externalUrl || item.task.tapdId || '无链接'}`,
       '',
     );

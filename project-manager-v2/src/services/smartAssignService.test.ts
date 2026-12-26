@@ -177,6 +177,33 @@ describe('SmartAssignService.calcWorkloadScore', () => {
 });
 
 // ─── calcAvailabilityScore ──────────────────────────────────────
+describe('SmartAssignService.rankRecommendations', () => {
+  it('returns one canonical CP candidate and keeps workload from hidden aliases', () => {
+    const cpCanonical = { id: 20, name: '古藤-预估', role: 'UI设计', type: 'cp', status: 'active', tapdAccount: 'guteng_estimate' } as Resource;
+    const cpAlias = { id: 21, name: '古藤-定标', role: 'UI设计', type: 'cp', status: 'active', tapdAccount: 'guteng_final' } as Resource;
+    const busyTask = makeTask({
+      id: 200,
+      parentId: 100,
+      title: 'UI设计-历史任务',
+      assigneeIds: [21],
+      startDate: d('2026-05-04'),
+      endDate: d('2026-05-08'),
+    });
+
+    const recommendations = service.rankRecommendations(
+      [cpCanonical, cpAlias],
+      [busyTask],
+      'UI设计-首页',
+      d('2026-05-04'),
+      d('2026-05-08'),
+    );
+
+    expect(recommendations).toHaveLength(1);
+    expect(recommendations[0].resourceId).toBe(20);
+    expect(recommendations[0].activeTaskCount).toBe(1);
+  });
+});
+
 describe('SmartAssignService.calcAvailabilityScore', () => {
   it('returns 30 when all workdays are free', () => {
     const r = makeResource(1, 'Alice', 'Designer');

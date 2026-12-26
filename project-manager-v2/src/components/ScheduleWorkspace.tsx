@@ -13,6 +13,7 @@ import { isUxTrackedTask, taskStage, taskStatus, type CoreUxStage } from '../ser
 import { isTaskCancelled, isTaskCompleted, isTaskTerminal } from '../utils/taskState';
 import { compareResources } from './gantt/constants';
 import { formatResourceDisplayName } from '../utils/resourceDisplay';
+import { buildCanonicalResourceIdIndex, canonicalizeResourceIds, dedupeResourcesForDisplay } from '../utils/resourceDedup';
 import { countWorkingDays, DEFAULT_PROJECT_CALENDAR, isHoliday, isMakeupWorkingDay, isNonWorkingDay } from '../utils/dateUtils';
 import { isResourceAvailableOn, getEffectiveDailyCapacity, mergeCapacity } from '../services/capacityService';
 import { useVirtualizer } from '@tanstack/react-virtual';
@@ -322,7 +323,17 @@ export function ScheduleWorkspace() {
     [hierarchy, selectedTask],
   );
   const taskById = hierarchy.taskById;
-  const resourceById = useMemo(() => new Map(resources.filter(resource => resource.id != null).map(resource => [resource.id as number, resource])), [resources]);
+  const visibleResources = useMemo(() => dedupeResourcesForDisplay(resources), [resources]);
+  const canonicalResourceIdById = useMemo(() => buildCanonicalResourceIdIndex(resources), [resources]);
+  const resourceById = useMemo(() => {
+    const map = new Map(resources.filter(resource => resource.id != null).map(resource => [resource.id as number, resource]));
+    const visibleById = new Map(visibleResources.filter(resource => resource.id != null).map(resource => [resource.id as number, resource]));
+    canonicalResourceIdById.forEach((canonicalId, resourceId) => {
+      const canonical = visibleById.get(canonicalId);
+      if (canonical) map.set(resourceId, canonical);
+    });
+    return map;
+  }, [canonicalResourceIdById, resources, visibleResources]);
   const selectedTaskIds = useMemo(() => new Set(selectedGroup?.tasks.map(task => task.id).filter((id): id is number => id !== undefined)), [selectedGroup]);
   const focusTaskIds = useMemo(() => {
     if (!selectedTask?.id) return selectedTaskIds;
@@ -331,28 +342,36 @@ export function ScheduleWorkspace() {
     return selectedTaskIds;
   }, [dependencyTasks, focusMode, selectedTask, selectedTaskIds]);
   const selectedOwners = useMemo(
-    () => new Set(selectedGroup?.tasks.filter(task => !isTaskCompleted(task)).flatMap(getTaskAssigneeIds) || []),
-    [selectedGroup],
+    () => new Set(canonicalizeResourceIds(
+      selectedGroup?.tasks.filter(task => !isTaskCompleted(task)).flatMap(getTaskAssigneeIds) || [],
+      resources,
+    )),
+    [resources, selectedGroup],
   );
   const focusOwners = useMemo(() => {
     if (!selectedTask || focusMode === 'demand') return selectedOwners;
     const tasks = focusMode === 'dependencies' ? [selectedTask, ...dependencyTasks] : [selectedTask];
-    return new Set(tasks.flatMap(getTaskAssigneeIds));
-  }, [dependencyTasks, focusMode, selectedOwners, selectedTask]);
+    return new Set(canonicalizeResourceIds(tasks.flatMap(getTaskAssigneeIds), resources));
+  }, [dependencyTasks, focusMode, resources, selectedOwners, selectedTask]);
   const focusLabel = focusMode === 'task' ? '当前任务' : focusMode === 'dependencies' ? '当前任务 + 前置链' : '整组需求';
   const days = useMemo(() => Array.from({ length: DAY_COUNT }, (_, index) => addDays(windowStart, index)), [windowStart]);
   const availableResources = useMemo(
-    () => resources.filter(resource => resource.status !== 'departed' && resource.id != null).sort(compareResources),
+    () => dedupeResourcesForDisplay(resources.filter(resource => resource.status !== 'departed' && resource.id != null)).sort(compareResources),
     [resources],
   );
-  const capacityByResourceId = useMemo(
-    () => new Map(capacities.map(capacity => [capacity.resourceId, capacity])),
-    [capacities],
-  );
+  const capacityByResourceId = useMemo(() => {
+    const map = new Map<number, typeof capacities[number]>();
+    capacities.forEach(capacity => {
+      const canonicalId = canonicalResourceIdById.get(capacity.resourceId) || capacity.resourceId;
+      const existing = map.get(canonicalId);
+      if (!existing || capacity.resourceId === canonicalId) map.set(canonicalId, { ...capacity, resourceId: canonicalId });
+    });
+    return map;
+  }, [canonicalResourceIdById, capacities]);
   const tasksByResourceAndDay = useMemo(() => {
     const map = new Map<string, Task[]>();
     calendarLeaves.forEach(task => {
-      const assignees = getTaskAssigneeIds(task);
+      const assignees = canonicalizeResourceIds(getTaskAssigneeIds(task), resources);
       const range = getTaskScheduleRange(task);
       if (!range || assignees.length === 0) return;
       days.forEach(day => {
@@ -366,7 +385,7 @@ export function ScheduleWorkspace() {
       });
     });
     return map;
-  }, [calendarLeaves, days]);
+  }, [calendarLeaves, days, resources]);
 
   const taskPersonDaysById = useMemo(() => {
     const result = new Map<number, number | undefined>();
@@ -574,7 +593,7 @@ export function ScheduleWorkspace() {
     if (demand.id !== undefined) setSelectedDemandId(demand.id);
     setSelectedTaskId(task.id);
     setFocusMode('task');
-    setOwnerFilter(isTaskCompleted(task) ? 'demand' : getTaskAssigneeIds(task)[0] ?? 'demand');
+    setOwnerFilter(isTaskCompleted(task) ? 'demand' : canonicalizeResourceIds(getTaskAssigneeIds(task), resources)[0] ?? 'demand');
     if (task.startDate) setWindowStart(startOfDay(new Date(task.startDate)));
   };
 
@@ -593,7 +612,7 @@ export function ScheduleWorkspace() {
     if (!selectedTask) return;
     setFocusMode(mode);
     if (mode === 'task') {
-      const ownerId = getTaskAssigneeIds(selectedTask)[0];
+      const ownerId = canonicalizeResourceIds(getTaskAssigneeIds(selectedTask), resources)[0];
       setOwnerFilter(ownerId ?? 'all');
     } else {
       setOwnerFilter('demand');

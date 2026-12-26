@@ -324,6 +324,28 @@ describe('ScheduleWorkspace', () => {
     expect(calendarPanel.queryByText('交互设计-小林')).toBeNull();
   });
 
+  it('shows one canonical CP member when workflow accounts are duplicated', () => {
+    const originalResources = state.resources;
+    state.resources = [
+      ...originalResources,
+      { id: 20, name: '古藤-预估', role: 'UI设计', type: 'cp', status: 'active', tapdAccount: 'guteng_estimate' },
+      { id: 21, name: '古藤-定标', role: 'UI设计', type: 'cp', status: 'active', tapdAccount: 'guteng_final' },
+      { id: 22, name: '评估中', role: 'UI设计', type: 'cp', status: 'active', tapdAccount: 'estimating' },
+    ] as Resource[];
+
+    try {
+      render(<ScheduleWorkspace />);
+      const memberSelect = screen.getByLabelText('团队成员筛选') as HTMLSelectElement;
+      const optionValues = Array.from(memberSelect.options).map(option => option.value);
+      expect(optionValues).toContain('20');
+      expect(optionValues).not.toContain('21');
+      expect(optionValues).not.toContain('22');
+    } finally {
+      cleanup();
+      state.resources = originalResources;
+    }
+  });
+
   it('navigates to the gantt view for detailed adjustments', () => {
     render(<ScheduleWorkspace />);
 

@@ -6,6 +6,8 @@ import { buildDemandRiskGroups } from '../services/tapdPlanningAssistant';
 import { executeRiskAction, getRiskActionPlanForTags, type RiskActionType } from '../services/riskActionService';
 import { useStore } from '../store/useStore';
 import { getTaskIdentity } from '../utils/tapdIdentity';
+import { buildCanonicalResourceIdIndex, dedupeResourcesForDisplay } from '../utils/resourceDedup';
+import { formatResourceShortName } from '../utils/resourceDisplay';
 
 interface Props {
   tasks: Task[];
@@ -51,6 +53,12 @@ export function DashboardDemandRisks({ tasks, resources, projectId, calendarConf
   const [actionMessage, setActionMessage] = useState('');
   const [reassignIds, setReassignIds] = useState<Record<number, string>>({});
   const pageSize = 8;
+  const visibleResources = useMemo(() => dedupeResourcesForDisplay(resources), [resources]);
+  const canonicalResourceIdById = useMemo(() => buildCanonicalResourceIdIndex(resources), [resources]);
+  const visibleResourceById = useMemo(
+    () => new Map(visibleResources.filter(resource => resource.id != null).map(resource => [resource.id as number, resource])),
+    [visibleResources],
+  );
   const recordByRiskId = useMemo(() => new Map(riskRecords.map(record => [record.riskId, record])), [riskRecords]);
   const allGroups = useMemo(() => buildDemandRiskGroups(tasks, resources, new Date(), calendarConfig), [tasks, resources, calendarConfig]);
   const filteredGroups = useMemo(() => allGroups.filter(group => {
@@ -154,7 +162,9 @@ export function DashboardDemandRisks({ tasks, resources, projectId, calendarConf
         {groups.map(group => {
           const key = demandRiskId(group.demand);
           const record = recordByRiskId.get(key);
-          const trackedOwner = record?.ownerId ? resources.find(resource => resource.id === record.ownerId)?.name : undefined;
+          const trackedOwnerId = record?.ownerId ? canonicalResourceIdById.get(record.ownerId) || record.ownerId : undefined;
+          const trackedOwnerResource = trackedOwnerId ? visibleResourceById.get(trackedOwnerId) : undefined;
+          const trackedOwner = trackedOwnerResource ? formatResourceShortName(trackedOwnerResource) : undefined;
           const riskStatus = record?.status || 'new';
           const isExpanded = expanded.has(key);
           const style = LEVEL_STYLE[group.level];
@@ -213,9 +223,9 @@ export function DashboardDemandRisks({ tasks, resources, projectId, calendarConf
                       <select value={riskStatus} onChange={event => updateRiskRecord(group.demand, group.level, { status: event.target.value as RiskTrackingStatus })} className="rounded-md border border-gray-700 bg-gray-950 px-2 py-1.5 text-xs text-gray-200 outline-none focus:border-blue-500">
                         {Object.entries(RISK_STATUS_LABEL).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
                       </select>
-                      <select value={record?.ownerId || ''} onChange={event => updateRiskRecord(group.demand, group.level, { ownerId: event.target.value ? Number(event.target.value) : undefined })} className="rounded-md border border-gray-700 bg-gray-950 px-2 py-1.5 text-xs text-gray-200 outline-none focus:border-blue-500">
+                      <select value={trackedOwnerId || ''} onChange={event => updateRiskRecord(group.demand, group.level, { ownerId: event.target.value ? Number(event.target.value) : undefined })} className="rounded-md border border-gray-700 bg-gray-950 px-2 py-1.5 text-xs text-gray-200 outline-none focus:border-blue-500">
                         <option value="">选择风险责任人</option>
-                        {resources.filter(resource => resource.id && resource.status !== 'departed').map(resource => <option key={resource.id} value={resource.id}>{resource.name}</option>)}
+                        {visibleResources.filter(resource => resource.id && resource.status !== 'departed').map(resource => <option key={resource.id} value={resource.id}>{formatResourceShortName(resource)}</option>)}
                       </select>
                       <input type="date" value={record?.dueDate || ''} onChange={event => updateRiskRecord(group.demand, group.level, { dueDate: event.target.value || undefined })} className="rounded-md border border-gray-700 bg-gray-950 px-2 py-1.5 text-xs text-gray-200 outline-none focus:border-blue-500" aria-label="风险目标日期" />
                       <input value={record?.action || ''} onChange={event => updateRiskRecord(group.demand, group.level, { action: event.target.value })} placeholder="填写处置动作，例如：调整负责人并确认交付日" className="rounded-md border border-gray-700 bg-gray-950 px-2 py-1.5 text-xs text-gray-200 outline-none focus:border-blue-500" />
@@ -250,7 +260,7 @@ export function DashboardDemandRisks({ tasks, resources, projectId, calendarConf
                                     aria-label="选择改派成员"
                                   >
                                     <option value="">改派成员</option>
-                                    {resources.filter(resource => resource.id && resource.status !== 'departed').map(resource => <option key={resource.id} value={resource.id}>{resource.name}</option>)}
+                                    {visibleResources.filter(resource => resource.id && resource.status !== 'departed').map(resource => <option key={resource.id} value={resource.id}>{formatResourceShortName(resource)}</option>)}
                                   </select>}
                                   <button
                                     type="button"

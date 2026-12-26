@@ -3,7 +3,11 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { UxStageTable } from './UxStageTable';
 
-const state = vi.hoisted(() => ({ open: vi.fn(), tasks: [
+const state = vi.hoisted(() => ({ open: vi.fn(), resources: [
+  { id: 1, name: '小林', role: 'UI设计' },
+  { id: 2, name: '小陈', role: 'UI设计' },
+  { id: 3, name: '小赵', role: 'UX设计', tapdAccount: 'v_xiaozhao' },
+], tasks: [
   { id: 1, title: '商城需求', projectId: 1, status: 'todo', priority: 'high', module: '商城' },
   { id: 2, parentId: 1, title: '【视觉设计】商城初稿', status: 'done', projectId: 1, assigneeIds: [1] },
   { id: 3, parentId: 1, title: '【视觉设计】商城修改', status: 'todo', projectId: 1, assigneeIds: [2], isBlocked: true, blockReason: '等待素材' },
@@ -17,7 +21,7 @@ const state = vi.hoisted(() => ({ open: vi.fn(), tasks: [
 ] }));
 vi.mock('../db/db', () => ({ db: {
   tasks: { where: () => ({ equals: () => ({ toArray: () => state.tasks }) }) },
-  resources: { toArray: () => [{ id: 1, name: '小林', role: 'UI设计' }, { id: 2, name: '小陈', role: 'UI设计' }, { id: 3, name: '小赵', role: 'UX设计', tapdAccount: 'v_xiaozhao' }] },
+  resources: { toArray: () => state.resources },
 } }));
 vi.mock('dexie-react-hooks', () => ({ useLiveQuery: (query: () => unknown) => query() }));
 vi.mock('../store/useStore', () => ({ useStore: () => ({ selectedProjectId: 1, openTaskModal: state.open }) }));
@@ -100,5 +104,26 @@ describe('UX stage table', () => {
     fireEvent.change(screen.getByLabelText('环节状态筛选'), { target: { value: 'missing' } });
     expect(screen.queryByRole('button', { name: '商城需求' })).toBeNull();
     expect(screen.getByRole('button', { name: '活动需求' })).toBeTruthy();
+  });
+  it('deduplicates CP workflow accounts in stage owner filters', () => {
+    const originalResources = state.resources;
+    state.resources = [
+      ...originalResources,
+      { id: 20, name: '古藤-预估', role: 'UI设计', type: 'cp', status: 'active', tapdAccount: 'guteng_estimate' },
+      { id: 21, name: '古藤-定标', role: 'UI设计', type: 'cp', status: 'active', tapdAccount: 'guteng_final' },
+      { id: 22, name: '待发', role: 'UI设计', type: 'cp', status: 'active', tapdAccount: 'pending' },
+    ] as typeof state.resources;
+
+    try {
+      render(<UxStageTable />);
+      const ownerFilter = screen.getByLabelText('视觉处理人筛选') as HTMLSelectElement;
+      const optionValues = Array.from(ownerFilter.options).map(option => option.value);
+      expect(optionValues).toContain('20');
+      expect(optionValues).not.toContain('21');
+      expect(optionValues).not.toContain('22');
+    } finally {
+      cleanup();
+      state.resources = originalResources;
+    }
   });
 });

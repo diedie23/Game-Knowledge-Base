@@ -9,6 +9,8 @@ import {
   Zap, CornerDownLeft, ChevronUp, ChevronDown,
   Hash, User, Link as LinkIcon
 } from 'lucide-react';
+import { buildCanonicalResourceIdIndex, dedupeResourcesForDisplay } from '../utils/resourceDedup';
+import { formatResourceShortName } from '../utils/resourceDisplay';
 
 // ─── Types ───────────────────────────────────────────────────────
 type CommandCategory = 'task' | 'navigation' | 'action' | 'status';
@@ -104,9 +106,15 @@ export function CommandPalette() {
 
   // ── Resource map for display ─────────────────────────────────
   const resourceMap = useMemo(() => {
-    const m = new Map<number, Resource>();
-    resources.forEach(r => { if (r.id !== undefined) m.set(r.id, r); });
-    return m;
+    const visibleResources = dedupeResourcesForDisplay(resources);
+    const canonicalResourceIdById = buildCanonicalResourceIdIndex(resources);
+    const visibleById = new Map(visibleResources.filter(resource => resource.id !== undefined).map(resource => [resource.id!, resource]));
+    const result = new Map<number, Resource>();
+    resources.forEach(resource => {
+      if (resource.id === undefined) return;
+      result.set(resource.id, visibleById.get(canonicalResourceIdById.get(resource.id) || resource.id) || resource);
+    });
+    return result;
   }, [resources]);
 
   // ── Global shortcut ──────────────────────────────────────────
@@ -158,7 +166,7 @@ export function CommandPalette() {
     // Task commands
     tasks.forEach(task => {
       if (!task.id) return;
-      const assignees = (task.assigneeIds || []).map(id => resourceMap.get(id)?.name).filter(Boolean).join(', ');
+      const assignees = (task.assigneeIds || []).map(id => resourceMap.get(id)).filter((resource): resource is Resource => Boolean(resource)).map(formatResourceShortName).join(', ');
       // Historical or imported data can contain a TAPD status unknown to this client.
       // Keep the command palette usable instead of crashing the entire application.
       const st = statusConfig[task.status] ?? unknownStatusConfig;
@@ -283,10 +291,7 @@ export function CommandPalette() {
     el?.scrollIntoView({ block: 'nearest' });
   }, [activeIndex]);
 
-  // ── Close on backdrop click ──────────────────────────────────
-  if (!isOpen) return null;
-
-  // Pre-compute flat index mapping to avoid mutable closure in JSX
+  // Pre-compute flat index mapping to avoid mutable closure in JSX.
   const flatIndexMap = useMemo(() => {
     const map = new Map<string, number>();
     let idx = 0;
@@ -297,6 +302,9 @@ export function CommandPalette() {
     });
     return map;
   }, [grouped]);
+
+  // ── Close on backdrop click ──────────────────────────────────
+  if (!isOpen) return null;
 
   return (
     <div

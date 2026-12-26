@@ -7,10 +7,11 @@ import type { Task } from '../types/task';
 import type { CoreUxStage } from '../services/uxStageView';
 import { buildStageRows, getDemandProgressSummary, hasTaskAssignee, STAGES, STAGE_STATUS, stageStatus, taskStatus, type DemandDisplayState } from '../services/uxStageView';
 import { getPriorityLabel } from '../utils/priority';
-import { formatResourceDisplayName } from '../utils/resourceDisplay';
+import { formatResourceDisplayName, formatResourceShortName } from '../utils/resourceDisplay';
 import { getRequirementKindLabel } from '../utils/taskHierarchy';
 import { getTaskAssigneeIds, getTaskOwnerTokens } from '../utils/taskAssignee';
 import { isTaskTerminal } from '../utils/taskState';
+import { buildCanonicalResourceIdIndex, canonicalizeResourceIds, dedupeResourcesForDisplay } from '../utils/resourceDedup';
 
 function dateLabel(value?: Date) {
   if (!value) return '未排期';
@@ -124,6 +125,17 @@ export function UxStageTable() {
   const [showArchived, setShowArchived] = useState(false);
   const [descending, setDescending] = useState(false);
   const [detail, setDetail] = useState<{ rootId: number; stage: CoreUxStage } | null>(null);
+  const visibleResources = useMemo(() => dedupeResourcesForDisplay(resources), [resources]);
+  const canonicalResourceIdById = useMemo(() => buildCanonicalResourceIdIndex(resources), [resources]);
+  const resourceById = useMemo(() => {
+    const visibleById = new Map(visibleResources.filter(resource => resource.id != null).map(resource => [resource.id as number, resource]));
+    const result = new Map(resources.filter(resource => resource.id != null).map(resource => [resource.id as number, resource]));
+    canonicalResourceIdById.forEach((canonicalId, resourceId) => {
+      const canonical = visibleById.get(canonicalId);
+      if (canonical) result.set(resourceId, canonical);
+    });
+    return result;
+  }, [canonicalResourceIdById, resources, visibleResources]);
   const rows = useMemo(() => buildStageRows(tasks || [], resources), [tasks, resources]);
   const summaryByRootId = useMemo(() => new Map(rows.map(row => [
     row.root.id!,
@@ -139,9 +151,9 @@ export function UxStageTable() {
       if (value && !result.includes(value)) result.push(value);
     };
     items.forEach(task => {
-      const localIds = getTaskAssigneeIds(task);
+      const localIds = canonicalizeResourceIds(getTaskAssigneeIds(task), resources);
       localIds.forEach(id => {
-        const resource = resources.find(r => r.id === id);
+        const resource = resourceById.get(id);
         if (resource) append(formatResourceDisplayName(resource));
         else if (!task.tapdOwner) append(`未知成员 #${id}`);
       });
@@ -150,7 +162,7 @@ export function UxStageTable() {
       if (localIds.length === 0) {
         getTaskOwnerTokens(task.tapdOwner)
           .forEach(owner => {
-            const matchedResource = resources.find(resource =>
+            const matchedResource = visibleResources.find(resource =>
               resource.tapdAccount?.trim().toLowerCase() === owner
               || resource.name.trim().toLowerCase() === owner,
             );
@@ -161,6 +173,7 @@ export function UxStageTable() {
     if (items.some(task => !isTaskTerminal(task) && !hasTaskAssignee(task))) append('待分配');
     return result.join('、') || '—';
   };
+  const hasCanonicalAssignee = (task: Task, resourceId: number) => canonicalizeResourceIds(getTaskAssigneeIds(task), resources).includes(resourceId);
   const isRowComplete = (row: typeof rows[number]) => getSummary(row).state === 'done';
   const archivedRows = rows.filter(row => {
     const state = getSummary(row).state;
@@ -181,7 +194,7 @@ export function UxStageTable() {
       if (selectedOwner === 'all') return true;
       const items = row.stages[s.key];
       if (selectedOwner === 'unassigned') return items.some(t => !hasTaskAssignee(t));
-      return items.some(t => getTaskAssigneeIds(t).includes(Number(selectedOwner)));
+      return items.some(t => hasCanonicalAssignee(t, Number(selectedOwner)));
     });
     if (!ownersMatch) return false;
     // “已完成” follows TAPD workflow progress, with all-stage completion as a fallback.
@@ -193,7 +206,7 @@ export function UxStageTable() {
       const selectedOwner = stageOwners[s.key];
       return row.stages[s.key].some(t => taskStatus(t) === status && (
         selectedOwner === 'all' ||
-        (selectedOwner === 'unassigned' ? !hasTaskAssignee(t) : getTaskAssigneeIds(t).includes(Number(selectedOwner)))
+        (selectedOwner === 'unassigned' ? !hasTaskAssignee(t) : hasCanonicalAssignee(t, Number(selectedOwner)))
       ));
     });
   }).sort((a, b) => {
@@ -246,7 +259,7 @@ export function UxStageTable() {
           <span className="px-1 text-[10px] font-medium text-gray-500">{s.label}处理人</span>
           <select aria-label={s.label + '处理人筛选'} className={selectClass} value={stageOwners[s.key]} onChange={e => setStageOwners(current => ({ ...current, [s.key]: e.target.value }))}>
             <option value="all">全部</option>
-            {resources.filter(resource => STAGE_ROLE_PATTERN[s.key].test(resource.role || '')).map(resource => <option key={resource.id} value={resource.id}>{resource.name}</option>)}
+            {visibleResources.filter(resource => STAGE_ROLE_PATTERN[s.key].test(resource.role || '')).map(resource => <option key={resource.id} value={resource.id}>{formatResourceShortName(resource)}</option>)}
           </select>
         </label>)}
         <label className="flex min-w-[120px] flex-col gap-1"><span className="px-1 text-[10px] font-medium text-gray-500">环节状态</span><select aria-label="环节状态筛选" className={selectClass} value={status} onChange={e => setStatus(e.target.value)}><option value="all">全部</option>{Object.entries(STAGE_STATUS).map(([key, meta]) => <option key={key} value={key}>{meta.label}</option>)}</select></label>

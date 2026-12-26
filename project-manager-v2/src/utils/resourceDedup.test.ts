@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import type { Resource } from '../types';
 import {
+  buildCanonicalResourceIdIndex,
   buildResourceAliasIndex,
+  canonicalizeResourceIds,
   chooseCanonicalResource,
   dedupeResourcesForDisplay,
   getResourceAliasIds,
@@ -48,6 +50,8 @@ describe('resource display deduplication', () => {
     ];
     expect(dedupeResourcesForDisplay(values).map(item => item.id)).toEqual([10]);
     expect(buildResourceAliasIndex(values).get(10)).toEqual([10, 11, 12]);
+    expect(buildCanonicalResourceIdIndex(values).get(12)).toBe(10);
+    expect(canonicalizeResourceIds([12, 10, 13], values)).toEqual([10, 13]);
   });
 
   it('uses a safe key for title-generated supplier placeholders', () => {

@@ -13,6 +13,8 @@ import { format } from 'date-fns';
 import { zhCN } from 'date-fns/locale';
 import ReactMarkdown from 'react-markdown';
 import remarkBreaks from 'remark-breaks';
+import { canonicalizeResourceIds, dedupeResourcesForDisplay } from '../utils/resourceDedup';
+import { formatResourceShortName } from '../utils/resourceDisplay';
 
 // Predefined category options with colors
 const CATEGORIES = [
@@ -42,6 +44,12 @@ const SYSTEM_MODULES = [
 export function ProjectNotebook() {
   const notes = useLiveQuery(() => db.projectNotes.orderBy('updatedAt').reverse().toArray()) || [];
   const resources = useLiveQuery(() => db.resources.toArray()) || [];
+  const visibleResources = useMemo(() => dedupeResourcesForDisplay(resources), [resources]);
+  const visibleResourceById = useMemo(
+    () => new Map(visibleResources.filter(resource => resource.id != null).map(resource => [resource.id as number, resource])),
+    [visibleResources],
+  );
+  const canonicalOwnerIds = useCallback((ids: number[]) => canonicalizeResourceIds(ids, resources), [resources]);
   const [searchQuery, setSearchQuery] = useState('');
   const [filterCategory, setFilterCategory] = useState('');
   const [filterTag, setFilterTag] = useState('');
@@ -98,8 +106,8 @@ export function ProjectNotebook() {
 
   // Helper: resolve owner names from IDs
   const resolveOwnerNames = useCallback((ids: number[]): string[] => {
-    return ids.map(id => resources.find(r => r.id === id)?.name).filter(Boolean) as string[];
-  }, [resources]);
+    return canonicalOwnerIds(ids).map(id => visibleResourceById.get(id)).filter((resource): resource is Resource => Boolean(resource)).map(formatResourceShortName);
+  }, [canonicalOwnerIds, visibleResourceById]);
 
   // Helper: get blueprint entries from a note (handles legacy fields)
   const getEntries = useCallback((note: ProjectNote): BlueprintEntry[] => {
@@ -558,17 +566,17 @@ export function ProjectNotebook() {
                           className="w-full min-h-[30px] px-2 py-1 bg-gray-800/60 border border-gray-700/50 rounded-lg text-left flex flex-wrap items-center gap-0.5 focus:outline-none focus:border-amber-500/40 focus:ring-1 focus:ring-amber-500/20 transition-all"
                         >
                           {entry.ownerIds.length > 0 ? (
-                            entry.ownerIds.map(id => {
-                              const r = resources.find(res => res.id === id);
+                            canonicalOwnerIds(entry.ownerIds).map(id => {
+                              const r = visibleResourceById.get(id);
                               return r ? (
                                 <span key={id} className="inline-flex items-center gap-0.5 px-1.5 py-0.5 bg-amber-500/15 border border-amber-500/25 rounded text-[10px] text-amber-300">
-                                  {r.name}
+                                  {formatResourceShortName(r)}
                                   <span
                                     role="button"
                                     onMouseDown={(e) => {
                                       e.preventDefault(); e.stopPropagation();
                                       const updated = [...newEntries];
-                                      updated[eIdx] = { ...updated[eIdx], ownerIds: updated[eIdx].ownerIds.filter(oid => oid !== id) };
+                                      updated[eIdx] = { ...updated[eIdx], ownerIds: canonicalOwnerIds(updated[eIdx].ownerIds).filter(oid => oid !== id) };
                                       setNewEntries(updated);
                                     }}
                                     className="ml-0.5 text-amber-400/60 hover:text-amber-300 cursor-pointer"
@@ -583,10 +591,10 @@ export function ProjectNotebook() {
                           )}
                           <ChevronDown size={9} className="ml-auto text-gray-600 shrink-0" />
                         </button>
-                        {showOwnerDropdownIdx === eIdx && resources.length > 0 && (
+                        {showOwnerDropdownIdx === eIdx && visibleResources.length > 0 && (
                           <div className="absolute left-0 right-0 top-full mt-1 bg-gray-800 border border-gray-700 rounded-lg shadow-xl z-50 max-h-32 overflow-y-auto custom-scrollbar py-1">
-                            {resources.filter(r => r.status !== 'departed').map(r => {
-                              const selected = entry.ownerIds.includes(r.id!);
+                            {visibleResources.filter(r => r.status !== 'departed').map(r => {
+                              const selected = canonicalOwnerIds(entry.ownerIds).includes(r.id!);
                               return (
                                 <button
                                   key={r.id}
@@ -594,10 +602,11 @@ export function ProjectNotebook() {
                                   onMouseDown={(e) => {
                                     e.preventDefault();
                                     const updated = [...newEntries];
+                                    const currentOwnerIds = canonicalOwnerIds(updated[eIdx].ownerIds);
                                     if (selected) {
-                                      updated[eIdx] = { ...updated[eIdx], ownerIds: updated[eIdx].ownerIds.filter(id => id !== r.id) };
+                                      updated[eIdx] = { ...updated[eIdx], ownerIds: currentOwnerIds.filter(id => id !== r.id) };
                                     } else {
-                                      updated[eIdx] = { ...updated[eIdx], ownerIds: [...updated[eIdx].ownerIds, r.id!] };
+                                      updated[eIdx] = { ...updated[eIdx], ownerIds: [...currentOwnerIds, r.id!] };
                                     }
                                     setNewEntries(updated);
                                   }}
@@ -610,7 +619,7 @@ export function ProjectNotebook() {
                                   }`}>
                                     {selected && <Check size={8} />}
                                   </span>
-                                  {r.name}
+                                  {formatResourceShortName(r)}
                                   <span className="text-[9px] text-gray-600 ml-auto">{r.role}</span>
                                 </button>
                               );
@@ -1299,17 +1308,17 @@ className={`group relative bg-gray-900/60 border rounded-lg overflow-hidden tran
                           className="w-full min-h-[36px] px-2 py-1 bg-gray-800/60 border border-gray-700/50 rounded-lg text-left flex flex-wrap items-center gap-1 focus:outline-none focus:border-amber-500/40 focus:ring-1 focus:ring-amber-500/20 transition-all"
                         >
                           {entry.ownerIds.length > 0 ? (
-                            entry.ownerIds.map(id => {
-                              const r = resources.find(res => res.id === id);
+                            canonicalOwnerIds(entry.ownerIds).map(id => {
+                              const r = visibleResourceById.get(id);
                               return r ? (
                                 <span key={id} className="inline-flex items-center gap-0.5 px-1.5 py-0.5 bg-amber-500/15 border border-amber-500/25 rounded text-[10px] text-amber-300">
-                                  {r.name}
+                                  {formatResourceShortName(r)}
                                   <span
                                     role="button"
                                     onMouseDown={(e) => {
                                       e.preventDefault(); e.stopPropagation();
                                       const entries = [...(editingNote.blueprintEntries || [])];
-                                      entries[eIdx] = { ...entries[eIdx], ownerIds: entries[eIdx].ownerIds.filter(oid => oid !== id) };
+                                      entries[eIdx] = { ...entries[eIdx], ownerIds: canonicalOwnerIds(entries[eIdx].ownerIds).filter(oid => oid !== id) };
                                       setEditingNote({ ...editingNote, blueprintEntries: entries });
                                     }}
                                     className="ml-0.5 text-amber-400/60 hover:text-amber-300 cursor-pointer"
@@ -1324,10 +1333,10 @@ className={`group relative bg-gray-900/60 border rounded-lg overflow-hidden tran
                           )}
                           <ChevronDown size={9} className="ml-auto text-gray-600 shrink-0" />
                         </button>
-                        {showEditOwnerDropdownIdx === eIdx && resources.length > 0 && (
+                        {showEditOwnerDropdownIdx === eIdx && visibleResources.length > 0 && (
                           <div className="absolute left-0 right-0 top-full mt-1 bg-gray-800 border border-gray-700 rounded-lg shadow-xl z-50 max-h-32 overflow-y-auto custom-scrollbar py-1">
-                            {resources.filter(r => r.status !== 'departed').map(r => {
-                              const selected = entry.ownerIds.includes(r.id!);
+                            {visibleResources.filter(r => r.status !== 'departed').map(r => {
+                              const selected = canonicalOwnerIds(entry.ownerIds).includes(r.id!);
                               return (
                                 <button
                                   key={r.id}
@@ -1335,10 +1344,11 @@ className={`group relative bg-gray-900/60 border rounded-lg overflow-hidden tran
                                   onMouseDown={(e) => {
                                     e.preventDefault();
                                     const entries = [...(editingNote.blueprintEntries || [])];
+                                    const currentOwnerIds = canonicalOwnerIds(entries[eIdx].ownerIds);
                                     if (selected) {
-                                      entries[eIdx] = { ...entries[eIdx], ownerIds: entries[eIdx].ownerIds.filter(id => id !== r.id) };
+                                      entries[eIdx] = { ...entries[eIdx], ownerIds: currentOwnerIds.filter(id => id !== r.id) };
                                     } else {
-                                      entries[eIdx] = { ...entries[eIdx], ownerIds: [...entries[eIdx].ownerIds, r.id!] };
+                                      entries[eIdx] = { ...entries[eIdx], ownerIds: [...currentOwnerIds, r.id!] };
                                     }
                                     setEditingNote({ ...editingNote, blueprintEntries: entries });
                                   }}
@@ -1351,7 +1361,7 @@ className={`group relative bg-gray-900/60 border rounded-lg overflow-hidden tran
                                   }`}>
                                     {selected && <Check size={8} />}
                                   </span>
-                                  {r.name}
+                                  {formatResourceShortName(r)}
                                   <span className="text-[9px] text-gray-600 ml-auto">{r.role}</span>
                                 </button>
                               );

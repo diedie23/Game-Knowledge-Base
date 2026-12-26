@@ -14,6 +14,8 @@ import { getEffectiveStatus } from '../types/resource';
 import type { TaskPriority } from '../types/enums';
 import { confirmDialog, alertDialog } from './common/ConfirmDialog';
 import { toast } from '../store/useToastStore';
+import { buildCanonicalResourceIdIndex, canonicalizeResourceIds, dedupeResourcesForDisplay } from '../utils/resourceDedup';
+import { formatResourceDisplayName } from '../utils/resourceDisplay';
 
 // ─── Shared paste parsing logic ──────────────────────────────────
 // Extracted from duplicate onPaste handlers in title input and URL input.
@@ -108,6 +110,20 @@ export function TaskModal() {
     type: 'task',
     projectId: 1,
   });
+  const visibleResources = useMemo(() => dedupeResourcesForDisplay(resources || []), [resources]);
+  const canonicalResourceIdById = useMemo(() => buildCanonicalResourceIdIndex(resources || []), [resources]);
+  const visibleResourceById = useMemo(
+    () => new Map(visibleResources.filter(resource => resource.id != null).map(resource => [resource.id as number, resource])),
+    [visibleResources],
+  );
+  const canonicalAssigneeIds = useMemo(
+    () => canonicalizeResourceIds(formData.assigneeIds || [], resources || []),
+    [formData.assigneeIds, resources],
+  );
+  const resourceForId = useCallback((resourceId: number) => {
+    const canonicalId = canonicalResourceIdById.get(resourceId) || resourceId;
+    return visibleResourceById.get(canonicalId) || resources?.find(resource => resource.id === resourceId);
+  }, [canonicalResourceIdById, resources, visibleResourceById]);
   const project = useLiveQuery(
     () => formData.projectId ? db.projects.get(formData.projectId) : undefined,
     [formData.projectId],
@@ -178,7 +194,7 @@ export function TaskModal() {
         // Auto-assign based on roleRequired matching
         const autoAssignees: Record<number, number[]> = {};
         template.subTasks.forEach((sub, idx) => {
-          const matching = resources?.filter(r => r.role === sub.roleRequired) || [];
+          const matching = visibleResources.filter(r => r.role === sub.roleRequired);
           if (matching.length > 0) {
             autoAssignees[idx] = [matching[0].id!];
           }
@@ -193,11 +209,11 @@ export function TaskModal() {
       setSubTaskWorkloadWarnings({});
       setSubTaskInternalContacts({});
     }
-  }, [selectedTemplateId, resources]);
+  }, [selectedTemplateId, visibleResources]);
   // Auto-calculate workload warnings when assignees or dates change
   useEffect(() => {
     if (!allTasks || !resources) return;
-    const assigneeIds = formData.assigneeIds || [];
+    const assigneeIds = canonicalAssigneeIds;
     if (assigneeIds.length === 0 || (!formData.startDate && !formData.endDate)) {
       setWorkloadWarnings(new Map());
       return;
@@ -217,7 +233,7 @@ export function TaskModal() {
       }
     }
     setWorkloadWarnings(newWarnings);
-  }, [formData.assigneeIds, formData.startDate, formData.endDate, allTasks, resources, editingTaskId]);
+  }, [canonicalAssigneeIds, formData.startDate, formData.endDate, allTasks, resources, editingTaskId]);
 
   // Auto-check dependency conflicts when dates or dependencies change
   useEffect(() => {
@@ -558,8 +574,9 @@ export function TaskModal() {
       return;
     }
     
+    const normalizedFormData = { ...formData, assigneeIds: canonicalAssigneeIds };
     if (editingTaskId) {
-      await trackedDb.tasks.update(editingTaskId, formData, '编辑任务');
+      await trackedDb.tasks.update(editingTaskId, normalizedFormData, '编辑任务');
       // Auto-sync parent date range when editing a child task
       if (formData.parentId) {
         await syncParentDateRange(formData.parentId);
@@ -572,7 +589,7 @@ export function TaskModal() {
           for (const idx of selectedSubTaskIndices) {
             const assigneeId = subTaskAssignees[idx]?.[0];
             if (assigneeId) {
-              const assigneeResource = resources?.find(r => r.id === assigneeId);
+              const assigneeResource = resourceForId(assigneeId);
               if (assigneeResource?.type === 'cp' && !subTaskInternalContacts[idx]) {
                 await alertDialog({ title: 'CP对接人缺失', message: `子任务「${template.subTasks[idx].title}」的负责人是 CP（${assigneeResource.name}），请选择一个内部对接人！`, type: 'warning' });
                 return;
@@ -580,7 +597,7 @@ export function TaskModal() {
             }
           }
           // Create parent task
-          const parentId = await trackedDb.tasks.add(formData as Task, `新建任务「${formData.title}」`);
+          const parentId = await trackedDb.tasks.add(normalizedFormData as Task, `新建任务「${formData.title}」`);
           
           // Create subtasks
           const subTaskIds: number[] = [];
@@ -595,7 +612,7 @@ export function TaskModal() {
 
             const sub = template.subTasks[i];
             let start = currentStartDate;
-            let end = start;
+            let end: Date;
             
             // Use user-specified date overrides if available
             const dateOverride = subTaskDateOverrides[i];
@@ -616,14 +633,14 @@ export function TaskModal() {
             // Use user-selected assignee if available, otherwise auto-match by role
             const userSelected = subTaskAssignees[i];
             let assigneeIds = userSelected && userSelected.length > 0
-              ? [...userSelected]
+              ? canonicalizeResourceIds(userSelected, resources || [])
               : (() => {
-                  const matchingResources = resources?.filter(r => r.role === sub.roleRequired) || [];
+                  const matchingResources = visibleResources.filter(r => r.role === sub.roleRequired);
                   return matchingResources.length > 0 ? [matchingResources[0].id!] : [];
                 })();
             
             // If assignee is CP type and an internal contact was selected, add the internal contact
-            const cpAssignee = assigneeIds.length > 0 ? resources?.find(r => r.id === assigneeIds[0]) : null;
+            const cpAssignee = assigneeIds.length > 0 ? resourceForId(assigneeIds[0]) : null;
             if (cpAssignee && cpAssignee.type === 'cp') {
               const internalContactId = subTaskInternalContacts[i];
               if (internalContactId && !assigneeIds.includes(internalContactId)) {
@@ -686,7 +703,7 @@ export function TaskModal() {
           }, 3000);
         }
       } else {
-        await trackedDb.tasks.add(formData as Task, `新建任务「${formData.title}」`);
+        await trackedDb.tasks.add(normalizedFormData as Task, `新建任务「${formData.title}」`);
       }
     }
     closeTaskModal();
@@ -850,7 +867,7 @@ export function TaskModal() {
                           {/* Per-subtask assignee selector */}
                           <div className="shrink-0 relative group/swl">
                             <select
-                              value={subTaskAssignees[idx]?.[0] || ''}
+                              value={canonicalizeResourceIds(subTaskAssignees[idx] || [], resources || [])[0] || ''}
                               onChange={(e) => {
                                 const val = e.target.value;
                                 setSubTaskAssignees(prev => ({
@@ -867,17 +884,17 @@ export function TaskModal() {
                               title="选择负责人"
                             >
                               <option value="">负责人</option>
-                              {resources?.filter(r => r.type !== 'cp' && r.status !== 'departed').length ? (
+                              {visibleResources.filter(r => r.type !== 'cp' && r.status !== 'departed').length ? (
                                 <optgroup label="内部成员">
-                                  {resources?.filter(r => (!r.type || r.type === 'internal') && r.status !== 'departed').sort((a, b) => getRoleOrderIndex(a.role) - getRoleOrderIndex(b.role)).map(r => (
+                                  {visibleResources.filter(r => (!r.type || r.type === 'internal') && r.status !== 'departed').sort((a, b) => getRoleOrderIndex(a.role) - getRoleOrderIndex(b.role)).map(r => (
                     <option key={r.id} value={r.id}>{r.role ? `【${r.role}】${r.name}` : r.name}{(() => { const s = getEffectiveStatus(r); return s === 'wfh' ? ' (居家)' : s === 'sick' ? ' (欠佳)' : s === 'leave' ? ' (休假)' : s === 'focus' ? ' (专注)' : ''; })()}</option>
                                   ))}
                                 </optgroup>
                               ) : null}
-                              {resources?.filter(r => r.type === 'cp' && r.status !== 'departed').length ? (
+                              {visibleResources.filter(r => r.type === 'cp' && r.status !== 'departed').length ? (
                                 <optgroup label="CP外包">
-                                  {resources?.filter(r => r.type === 'cp' && r.status !== 'departed').sort((a, b) => getRoleOrderIndex(a.role) - getRoleOrderIndex(b.role)).map(r => (
-                                    <option key={r.id} value={r.id}>🏢 {r.name}</option>
+                                  {visibleResources.filter(r => r.type === 'cp' && r.status !== 'departed').sort((a, b) => getRoleOrderIndex(a.role) - getRoleOrderIndex(b.role)).map(r => (
+                                    <option key={r.id} value={r.id}>🏢 {formatResourceDisplayName(r)}</option>
                                   ))}
                                 </optgroup>
                               ) : null}
@@ -907,9 +924,9 @@ export function TaskModal() {
                           {/* CP internal contact selector — show when subtask assignee is CP type */}
                           {(() => {
                             const assigneeId = subTaskAssignees[idx]?.[0];
-                            const assigneeResource = assigneeId ? resources?.find(r => r.id === assigneeId) : null;
+                            const assigneeResource = assigneeId ? resourceForId(assigneeId) : null;
                             if (!assigneeResource || assigneeResource.type !== 'cp') return null;
-                            const internalResources = resources?.filter(r => r.type !== 'cp' && r.status !== 'departed') || [];
+                            const internalResources = visibleResources.filter(r => r.type !== 'cp' && r.status !== 'departed') || [];
                             return (
                               <div className="shrink-0 relative">
                                 <select
@@ -1067,7 +1084,7 @@ export function TaskModal() {
                 {titleSuggestions.map((s, i) => {
                   // Resolve assignee names for this suggestion
                   const assigneeNames = (s.assigneeIds || [])
-                    .map(id => resources?.find(r => r.id === id))
+                    .map(id => resourceForId(id))
                     .filter(Boolean)
                     .map(r => r!);
                   return (
@@ -1439,15 +1456,15 @@ export function TaskModal() {
               </button>
             </div>
             {/* ── Internal Members ── */}
-            {resources?.some(r => r.type !== 'cp' && r.status !== 'departed') && (
+            {visibleResources.some(r => r.type !== 'cp' && r.status !== 'departed') && (
               <div className="mb-3">
                 <div className="flex items-center gap-1.5 mb-2">
                   <User size={11} className="text-indigo-400" />
                   <span className="text-[10px] text-indigo-400 font-semibold uppercase tracking-wider">内部成员 / 基地人员</span>
                 </div>
                 <div className="flex flex-wrap gap-2">
-                  {resources?.filter(r => r.type !== 'cp' && r.status !== 'departed').sort((a, b) => getRoleOrderIndex(a.role) - getRoleOrderIndex(b.role)).map(r => {
-                    const isSelected = formData.assigneeIds?.includes(r.id!);
+                  {visibleResources.filter(r => r.type !== 'cp' && r.status !== 'departed').sort((a, b) => getRoleOrderIndex(a.role) - getRoleOrderIndex(b.role)).map(r => {
+                    const isSelected = canonicalAssigneeIds.includes(r.id!);
                     const rec = recommendations.find(rc => rc.resourceId === r.id);
                     const wl = workloadWarnings.get(r.id!);
                     return (
@@ -1455,7 +1472,7 @@ export function TaskModal() {
                         <button
                           type="button"
                           onClick={() => {
-                            const current = formData.assigneeIds || [];
+                            const current = canonicalAssigneeIds;
                             const next = isSelected 
                               ? current.filter(id => id !== r.id)
                               : [...current, r.id!];
@@ -1528,21 +1545,21 @@ export function TaskModal() {
             )}
 
             {/* ── CP Members ── */}
-            {resources?.some(r => r.type === 'cp' && r.status !== 'departed') && (
+            {visibleResources.some(r => r.type === 'cp' && r.status !== 'departed') && (
               <div>
                 <div className="flex items-center gap-1.5 mb-2">
                   <Building2 size={11} className="text-emerald-400" />
                   <span className="text-[10px] text-emerald-400 font-semibold uppercase tracking-wider">CP供应商</span>
                 </div>
                 <div className="flex flex-wrap gap-2">
-                  {resources?.filter(r => r.type === 'cp' && r.status !== 'departed').sort((a, b) => getRoleOrderIndex(a.role) - getRoleOrderIndex(b.role)).map(r => {
-                    const isSelected = formData.assigneeIds?.includes(r.id!);
+                  {visibleResources.filter(r => r.type === 'cp' && r.status !== 'departed').sort((a, b) => getRoleOrderIndex(a.role) - getRoleOrderIndex(b.role)).map(r => {
+                    const isSelected = canonicalAssigneeIds.includes(r.id!);
                     return (
                       <button
                         key={r.id}
                         type="button"
                         onClick={() => {
-                          const current = formData.assigneeIds || [];
+                          const current = canonicalAssigneeIds;
                           const next = isSelected 
                             ? current.filter(id => id !== r.id)
                             : [...current, r.id!];
@@ -1559,7 +1576,7 @@ export function TaskModal() {
                         }`}
                       >
                         <Building2 size={11} className="inline mr-1 -mt-0.5 opacity-60" />
-                        {r.name}
+                        {formatResourceDisplayName(r)}
                       </button>
                     );
                   })}
@@ -1570,11 +1587,11 @@ export function TaskModal() {
             {/* CP assignee: must select internal contact person */}
             {(() => {
               const selectedCpAssignees = (formData.assigneeIds || [])
-                .map(id => resources?.find(r => r.id === id))
+                .map(id => resourceForId(id))
                 .filter(r => r?.type === 'cp');
               const hasInternalAssignee = (formData.assigneeIds || [])
                 .some(id => {
-                  const r = resources?.find(res => res.id === id);
+                  const r = resourceForId(id);
                   return r && (!r.type || r.type === 'internal');
                 });
               if (selectedCpAssignees.length > 0 && !hasInternalAssignee) {
@@ -1583,16 +1600,16 @@ export function TaskModal() {
                     <div className="flex items-center gap-2 mb-2">
                       <AlertTriangle size={12} className="text-red-400 shrink-0" />
                       <span className="text-[11px] text-red-300 font-medium">
-                        已选择 CP 负责人（{selectedCpAssignees.map(r => r?.name).join('、')}），请选择一名内部成员作为接口人
+                        已选择 CP 负责人（{selectedCpAssignees.map(r => r ? formatResourceDisplayName(r) : '').filter(Boolean).join('、')}），请选择一名内部成员作为接口人
                       </span>
                     </div>
                     <div className="flex flex-wrap gap-1.5">
-                      {resources?.filter(r => (!r.type || r.type === 'internal') && r.status !== 'departed').sort((a, b) => getRoleOrderIndex(a.role) - getRoleOrderIndex(b.role)).map(r => (
+                      {visibleResources.filter(r => (!r.type || r.type === 'internal') && r.status !== 'departed').sort((a, b) => getRoleOrderIndex(a.role) - getRoleOrderIndex(b.role)).map(r => (
                         <button
                           key={r.id}
                           type="button"
                           onClick={() => {
-                            const current = formData.assigneeIds || [];
+                            const current = canonicalAssigneeIds;
                             if (!current.includes(r.id!)) {
                               setFormData({ ...formData, assigneeIds: [...current, r.id!] });
                             }
@@ -1629,13 +1646,13 @@ export function TaskModal() {
                     <div
                       key={rec.resourceId}
                       onClick={() => {
-                        const current = formData.assigneeIds || [];
+                        const current = canonicalAssigneeIds;
                         if (!current.includes(rec.resourceId)) {
                           setFormData({ ...formData, assigneeIds: [...current, rec.resourceId] });
                         }
                       }}
                       className={`flex items-center gap-3 px-3 py-2.5 rounded-lg border cursor-pointer transition-all duration-200 hover:-translate-y-0.5 ${
-                        formData.assigneeIds?.includes(rec.resourceId)
+                        canonicalAssigneeIds.includes(rec.resourceId)
                           ? 'bg-indigo-500/15 border-indigo-500/40 ring-1 ring-indigo-500/20'
                           : getScoreBg(rec.totalScore)
                       }`}

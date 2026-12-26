@@ -237,6 +237,24 @@ describe('buildTapdScheduleSuggestion', () => {
     expect(suggestion.assigneeChanged).toBe(true);
   });
 
+  it('deduplicates CP workflow accounts before ranking candidates', () => {
+    const resources: Resource[] = [
+      { id: 20, name: '古藤-预估', role: 'UI设计', type: 'cp', status: 'active', tapdAccount: 'guteng_estimate' } as Resource,
+      { id: 21, name: '古藤-定标', role: 'UI设计', type: 'cp', status: 'active', tapdAccount: 'guteng_final' } as Resource,
+    ];
+    const source = task(19, {
+      title: '【视觉设计】界面设计（CP全速）',
+      workCategory: 'cp_follow',
+      assigneeIds: [21],
+      estimatedHours: 8,
+    });
+
+    const suggestion = buildTapdScheduleSuggestion(source, ['unscheduled'], [source], resources, today);
+
+    expect(suggestion.resource?.id).toBe(20);
+    expect(suggestion.alternatives).toHaveLength(0);
+  });
+
   it('moves an overdue task to the next working period using its original duration', () => {
     const resources: Resource[] = [{ id: 1, name: '设计师', role: 'UI设计', type: 'internal' } as Resource];
     const source = task(12, { assigneeIds: [1], startDate: new Date('2026-09-21'), endDate: new Date('2026-09-22') });

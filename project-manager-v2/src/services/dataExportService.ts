@@ -3,6 +3,8 @@ import type { Task, Resource, Project } from '../types';
 import { format, startOfWeek, endOfWeek, subWeeks, isWithinInterval, differenceInDays } from 'date-fns';
 import { zhCN } from 'date-fns/locale';
 import { isTaskCompleted, isTaskOverdue, isTaskTerminal } from '../utils/taskState';
+import { dedupeResourcesForDisplay, getResourceAliasIds } from '../utils/resourceDedup';
+import { formatResourceShortName } from '../utils/resourceDisplay';
 
 // Full database snapshot type
 interface DatabaseSnapshot {
@@ -407,13 +409,14 @@ export const dataExportService = {
     md += `## ${sectionNum}、👥 团队资源概览\n\n`;
     md += `| 成员 | 类型 | 本周完成 | 进行中 | 逾期 | 负载评估 |\n| --- | :---: | :---: | :---: | :---: | --- |\n`;
     
-    const activeResources = resources.filter(r => {
-      const myTasks = leafTasks.filter(t => t.assigneeIds?.includes(r.id!));
-      return myTasks.length > 0;
+    const activeResources = dedupeResourcesForDisplay(resources).filter(resource => {
+      const aliasIds = new Set(getResourceAliasIds(resource, resources));
+      return leafTasks.some(task => task.assigneeIds?.some(resourceId => aliasIds.has(resourceId)));
     });
     
     activeResources.forEach(r => {
-      const myTasks = leafTasks.filter(t => t.assigneeIds?.includes(r.id!));
+      const aliasIds = new Set(getResourceAliasIds(r, resources));
+      const myTasks = leafTasks.filter(task => task.assigneeIds?.some(resourceId => aliasIds.has(resourceId)));
       const myInProgress = myTasks.filter(t => t.status === 'in_progress').length;
       const myDoneThisWeek = myTasks.filter(t =>
         t.status === 'done' && t.endDate &&
@@ -422,13 +425,15 @@ export const dataExportService = {
       const myOverdue = myTasks.filter(t => t.status !== 'done' && t.endDate && new Date(t.endDate) < now).length;
       const typeLabel = r.type === 'cp' ? 'CP供应商' : r.type === 'base' ? '基地人员' : '内部';
       
-      let loadLabel = '';
-      if (myInProgress >= 4) loadLabel = '🔴 超负荷';
-      else if (myInProgress >= 3) loadLabel = '🟡 较饱和';
-      else if (myInProgress >= 1) loadLabel = '🟢 正常';
-      else loadLabel = '⚪ 空闲';
+      const loadLabel = myInProgress >= 4
+        ? '🔴 超负荷'
+        : myInProgress >= 3
+          ? '🟡 较饱和'
+          : myInProgress >= 1
+            ? '🟢 正常'
+            : '⚪ 空闲';
 
-      md += `| ${r.name} | ${typeLabel} | ${myDoneThisWeek} | ${myInProgress} | ${myOverdue > 0 ? `⚠️ ${myOverdue}` : '0'} | ${loadLabel} |\n`;
+      md += `| ${formatResourceShortName(r)} | ${typeLabel} | ${myDoneThisWeek} | ${myInProgress} | ${myOverdue > 0 ? `⚠️ ${myOverdue}` : '0'} | ${loadLabel} |\n`;
     });
     md += '\n';
 

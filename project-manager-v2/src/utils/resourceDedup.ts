@@ -180,6 +180,23 @@ export function buildResourceAliasIndex(resources: Resource[]): ResourceAliasInd
   return result;
 }
 
+/** Map every visible CP alias to the one canonical resource used by selectors and planning views. */
+export function buildCanonicalResourceIdIndex(resources: Resource[]): Map<number, number> {
+  const result = new Map<number, number>();
+  const aliasesById = buildResourceAliasIndex(resources);
+  dedupeResourcesForDisplay(resources).forEach(resource => {
+    if (!resource.id) return;
+    (aliasesById.get(resource.id) || [resource.id]).forEach(aliasId => result.set(aliasId, resource.id!));
+  });
+  return result;
+}
+
+/** Normalize stored resource references without merging internal, base, and CP pools. */
+export function canonicalizeResourceIds(resourceIds: readonly number[], resources: Resource[]): number[] {
+  const canonicalById = buildCanonicalResourceIdIndex(resources);
+  return [...new Set(resourceIds.map(resourceId => canonicalById.get(resourceId) || resourceId))];
+}
+
 export function getResourceAliasIds(resource: Resource, allResources: Resource[]): number[] {
   if (!resource.id) return [];
   return buildResourceAliasIndex(allResources).get(resource.id) || [resource.id];

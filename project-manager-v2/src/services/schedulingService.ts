@@ -9,6 +9,7 @@ import type {
 import { buildCapacitySnapshot, isResourceAvailableOn } from './capacityService';
 import { DEFAULT_PROJECT_CALENDAR, getNextWorkingDays } from '../utils/dateUtils';
 import { createScheduleScenario, getResourceDailyHours, getScenarioCapacity, type ScheduleScenario } from './schedulingKernel';
+import { buildCanonicalResourceIdIndex, canonicalizeResourceIds, dedupeResourcesForDisplay } from '../utils/resourceDedup';
 
 export interface SchedulingInput {
   packages: UxWorkPackage[];
@@ -169,7 +170,16 @@ export function generateScheduleSuggestions(
     input.startDate ? toDate(input.startDate) : new Date(),
     calendarConfig,
   );
-  const scenario = createScheduleScenario(input.tasks, input.resources, input.capacities, start, calendarConfig);
+  const visibleResources = dedupeResourcesForDisplay(input.resources);
+  const canonicalResourceIdById = buildCanonicalResourceIdIndex(input.resources);
+  const normalizedTasks = input.tasks.map(task => task.assigneeIds?.length
+    ? { ...task, assigneeIds: canonicalizeResourceIds(task.assigneeIds, input.resources) }
+    : task);
+  const normalizedCapacities = input.capacities.map(capacity => ({
+    ...capacity,
+    resourceId: canonicalResourceIdById.get(capacity.resourceId) || capacity.resourceId,
+  }));
+  const scenario = createScheduleScenario(normalizedTasks, visibleResources, normalizedCapacities, start, calendarConfig);
 
   const ordered = [...input.packages]
     .filter(item => item.status !== 'done' && item.status !== 'cancelled')
@@ -185,7 +195,7 @@ export function generateScheduleSuggestions(
   return ordered.map((workPackage, index) => {
     const { resource, risks } = selectBestResource(
       workPackage,
-      input.resources,
+      visibleResources,
       scenario,
     );
 

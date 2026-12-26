@@ -2,6 +2,7 @@ import { db } from '../db/db';
 import type { ProjectCalendarConfig, Task, Resource } from '../types';
 import { addDays, startOfToday, isWeekend, differenceInDays, format } from 'date-fns';
 import { DEFAULT_PROJECT_CALENDAR, isWorkingDay } from '../utils/dateUtils';
+import { buildCanonicalResourceIdIndex, canonicalizeResourceIds, dedupeResourcesForDisplay } from '../utils/resourceDedup';
 
 // ─── Skill / Role Mapping ────────────────────────────────────────
 // Maps task title keywords to required skill categories
@@ -190,33 +191,32 @@ export class SmartAssignService {
     }
   }
 
-  /**
-   * Generate ranked recommendations for a task
-   */
-  async recommend(
+  /** Rank resources from an explicit data set. Selectors and background planning share this path. */
+  rankRecommendations(
+    resources: Resource[],
+    allTasks: Task[],
     taskTitle: string,
     taskStart: Date,
     taskEnd: Date,
     calendarConfig: ProjectCalendarConfig = DEFAULT_PROJECT_CALENDAR,
-  ): Promise<RecommendationScore[]> {
-    const [resources, allTasks] = await Promise.all([
-      db.resources.toArray(),
-      db.tasks.toArray(),
-    ]);
-
-    // Filter out departed members from recommendations
-    const activeResources = resources.filter(r => r.status !== 'departed');
+  ): RecommendationScore[] {
+    const canonicalResourceIdById = buildCanonicalResourceIdIndex(resources);
+    const normalizedTasks = allTasks.map(task => task.assigneeIds?.length
+      ? { ...task, assigneeIds: canonicalizeResourceIds(task.assigneeIds, resources) }
+      : task);
+    const activeResources = dedupeResourcesForDisplay(resources)
+      .filter(resource => resource.status !== 'departed' && resource.id != null);
 
     const recommendations: RecommendationScore[] = activeResources.map(resource => {
-      const skill = this.calcSkillScore(resource, taskTitle, allTasks);
-      const workload = this.calcWorkloadScore(resource, allTasks, taskStart, taskEnd);
-      const availability = this.calcAvailabilityScore(resource, allTasks, taskStart, taskEnd, calendarConfig);
+      const skill = this.calcSkillScore(resource, taskTitle, normalizedTasks);
+      const workload = this.calcWorkloadScore(resource, normalizedTasks, taskStart, taskEnd);
+      const availability = this.calcAvailabilityScore(resource, normalizedTasks, taskStart, taskEnd, calendarConfig);
 
       const totalScore = skill.score + workload.score + availability.score;
       const reasons = [skill.reason, workload.reason, availability.reason];
 
       return {
-        resourceId: resource.id!,
+        resourceId: canonicalResourceIdById.get(resource.id!) || resource.id!,
         resource,
         totalScore,
         skillScore: skill.score,
@@ -230,10 +230,24 @@ export class SmartAssignService {
       };
     });
 
-    // Sort by total score descending
     recommendations.sort((a, b) => b.totalScore - a.totalScore);
-
     return recommendations;
+  }
+
+  /**
+   * Generate ranked recommendations for a task
+   */
+  async recommend(
+    taskTitle: string,
+    taskStart: Date,
+    taskEnd: Date,
+    calendarConfig: ProjectCalendarConfig = DEFAULT_PROJECT_CALENDAR,
+  ): Promise<RecommendationScore[]> {
+    const [resources, allTasks] = await Promise.all([
+      db.resources.toArray(),
+      db.tasks.toArray(),
+    ]);
+    return this.rankRecommendations(resources, allTasks, taskTitle, taskStart, taskEnd, calendarConfig);
   }
 }
 
