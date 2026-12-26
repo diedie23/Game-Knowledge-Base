@@ -99,18 +99,17 @@ export function Header() {
     e.target.value = '';
   };
 
-  // Keep the primary navigation focused on the three daily workflows:
-  // planning, execution, and demand list. Low-frequency views stay discoverable
-  // under "更多视图" instead of competing for first-level attention.
+  // UX预排查询面向模块PM；其余五个一级分页保留给项目内部日常使用。
+  // 低频项目记录继续收在“更多”中，避免挤占核心工作流。
   const views = [
-    { id: 'dashboard', name: '排期工作台', icon: LayoutDashboard },
+    { id: 'dashboard', name: '预排查询', icon: LayoutDashboard },
     { id: 'planning', name: '协同排期', icon: SplitSquareHorizontal },
     { id: 'gantt', name: '时间排期', icon: Calendar },
     { id: 'board', name: '执行看板', icon: Columns },
     { id: 'table', name: '需求清单', icon: TableIcon },
+    { id: 'matrix', name: '资源负载', icon: BarChart2 },
   ] as const;
   const secondaryViews = [
-    { id: 'matrix', name: '资源负载', icon: BarChart2 },
     { id: 'notes', name: '项目记录', icon: BookOpen },
   ] as const;
 
@@ -516,7 +515,7 @@ export function Header() {
                 }`}
               >
                 {copiedWeCom ? <Check size={14} /> : <Copy size={14} />}
-                {copiedWeCom ? '已复制' : '复制企微版'}
+                {copiedWeCom ? '已复制' : '复制企业微信版'}
               </button>
             </div>
           </div>

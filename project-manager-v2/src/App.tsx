@@ -3,7 +3,7 @@ import { Layout } from './components/Layout';
 import { useStore } from './store/useStore';
 import { initMockData } from './db/mockData';
 // Lazy-loaded view components for code-splitting
-const Dashboard = React.lazy(() => import('./components/Dashboard').then(m => ({ default: m.Dashboard })));
+const PreScheduleDashboard = React.lazy(() => import('./components/PreScheduleDashboard').then(m => ({ default: m.PreScheduleDashboard })));
 const ScheduleWorkspace = React.lazy(() => import('./components/ScheduleWorkspace').then(m => ({ default: m.ScheduleWorkspace })));
 const GanttChart = React.lazy(() => import('./components/GanttChart').then(m => ({ default: m.GanttChart })));
 const KanbanBoard = React.lazy(() => import('./components/KanbanBoard').then(m => ({ default: m.KanbanBoard })));
@@ -261,8 +261,8 @@ function App() {
         <ViewTransition>
           <Suspense fallback={<ViewSkeleton />}>
             {currentView === 'dashboard' && (
-              <ErrorBoundary label="仪表盘">
-                <Dashboard />
+              <ErrorBoundary label="UX预排查询">
+                <PreScheduleDashboard />
               </ErrorBoundary>
             )}
             {currentView === 'planning' && (
