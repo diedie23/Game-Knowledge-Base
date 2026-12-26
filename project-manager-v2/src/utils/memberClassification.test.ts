@@ -25,6 +25,10 @@ describe('TAPD member classification', () => {
     expect(classifyTapdMember(['UX-视觉', '基地人员'], 'UX-视觉', 'UI设计').type).toBe('base');
     expect(classifyTapdMember(['UX-视觉', 'CP供应商'], 'UX-视觉', 'UI设计').type).toBe('cp');
     expect(classifyTapdMember(['UX-视觉', '基地-正式'], 'UX-视觉', 'UI设计').type).toBe('base');
+    expect(classifyTapdMember(['UX-视觉', '基地人员', 'CP供应商'], 'UX-视觉', 'UI设计')).toMatchObject({
+      type: 'base',
+      workforceType: '基地人员',
+    });
   });
 
   it('reads both TAPD role maps and role-record arrays', () => {

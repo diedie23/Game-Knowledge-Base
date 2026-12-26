@@ -5,6 +5,7 @@ import {
   hasFollowupAssignment,
   inferCpSupplierRole,
   matchCpResourcesFromTitle,
+  parseCpWorkflowAccountName,
 } from './cpSupplier';
 
 const resources: Resource[] = [
@@ -51,6 +52,18 @@ describe('CP supplier title handling', () => {
   it('infers motion supplier from the TAPD owner role', () => {
     expect(inferCpSupplierRole('登录界面（CP全速）', [{ id: 7, name: '正职', role: '动效', type: 'internal' }])).toBe('CP-动效');
     expect(inferCpSupplierRole('登录界面（CP全速）', [resources[0]])).toBe('CP-UI设计');
+  });
+
+  it('recognizes supplier workflow accounts without treating them as separate people', () => {
+    expect(parseCpWorkflowAccountName('古藤-预估')).toEqual({
+      supplierName: '古藤',
+      statusLabel: '预估',
+      statusOnly: false,
+    });
+    expect(parseCpWorkflowAccountName('古藤-定标确定后12/25开始')?.supplierName).toBe('古藤');
+    expect(parseCpWorkflowAccountName('颜媛-待发')?.supplierName).toBe('颜媛');
+    expect(parseCpWorkflowAccountName('评估中')).toEqual({ statusLabel: '评估中', statusOnly: true });
+    expect(parseCpWorkflowAccountName('薛珂')).toBeUndefined();
   });
 
   it('uses follow-up load for internal plus base or supplier assignments', () => {

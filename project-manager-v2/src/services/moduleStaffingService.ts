@@ -59,6 +59,18 @@ export function getModuleStageAssignments(
     .sort((left, right) => staffingRoleOrder(left.role) - staffingRoleOrder(right.role) || left.resourceId - right.resourceId);
 }
 
+export function isStaffingAssignmentCompatible(
+  assignment: Pick<ModuleStaffingAssignment, 'stage' | 'role'>,
+  resource: Pick<Resource, 'type'>,
+): boolean {
+  const resourceType = resource.type || 'internal';
+  if (assignment.stage === 'ui_design') {
+    return assignment.role === 'base_pool' ? resourceType === 'base' : resourceType === 'internal';
+  }
+  if (assignment.stage === 'interaction') return resourceType === 'internal';
+  return resourceType !== 'cp';
+}
+
 export function getModuleStaffingMatch(
   task: Task,
   stage: UxStage | undefined,
@@ -80,7 +92,7 @@ export function getModuleStaffingMatch(
   }
 
   const assignment = moduleAssignments.find(item => item.resourceId === resource.id);
-  if (!assignment) {
+  if (!assignment || !isStaffingAssignmentCompatible(assignment, resource)) {
     return {
       configured: true,
       label: '跨模块临时支援',

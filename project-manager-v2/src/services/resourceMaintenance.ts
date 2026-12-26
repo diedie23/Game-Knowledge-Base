@@ -41,6 +41,7 @@ export async function repairResourceData(): Promise<{
   mergedResources: number;
   removedLegacyResources: number;
   rewiredTasks: number;
+  reclassifiedBaseResources: number;
 }> {
   return db.transaction(
     'rw',
@@ -51,6 +52,20 @@ export async function repairResourceData(): Promise<{
     db.projectNotes,
     async () => {
       const resources = await db.resources.toArray();
+      let reclassifiedBaseResources = 0;
+      for (const resource of resources) {
+        const hasBaseGroup = resource.tapdGroups?.some(group => /基地/.test(String(group)));
+        if (!resource.id || resource.typeLocked || !hasBaseGroup || resource.type === 'base') continue;
+        resource.type = 'base';
+        resource.workforceType = resource.tapdGroups?.find(group => /基地/.test(String(group))) || '基地人员';
+        resource.supplierAffiliation = undefined;
+        await db.resources.update(resource.id, {
+          type: 'base',
+          workforceType: resource.workforceType,
+          supplierAffiliation: undefined,
+        });
+        reclassifiedBaseResources++;
+      }
       const replacements = new Map<number, number>();
       const groups = new Map<string, Resource[]>();
 
@@ -139,6 +154,7 @@ export async function repairResourceData(): Promise<{
         mergedResources: duplicateIds.length,
         removedLegacyResources: legacyIds.length,
         rewiredTasks,
+        reclassifiedBaseResources,
       };
     },
   );

@@ -26,6 +26,36 @@ export function normalizeSupplierIdentity(value: string): string {
   return normalized;
 }
 
+const CP_WORKFLOW_STATUS_PATTERN = /^(?:(?:初步)?预估|定标(?:确定后.*)?|待发(?:单)?|待评估|评估中|待确认|待排期|排期中|待开始|开始(?:中)?|制作中|进行中|已完成|暂停|搁置)$/i;
+
+export interface CpWorkflowAccountName {
+  supplierName?: string;
+  statusLabel: string;
+  statusOnly: boolean;
+}
+
+/**
+ * TAPD 的 CP 成员组中可能包含“古藤-预估”“颜媛-待发”“评估中”等流程账号。
+ * 这些账号不是独立人力：带供应商前缀的账号应聚合为一个供应商，纯状态账号不应出现在人员列表。
+ */
+export function parseCpWorkflowAccountName(value: string): CpWorkflowAccountName | undefined {
+  const name = String(value || '').normalize('NFKC').trim().replace(/\s+/g, ' ');
+  if (!name) return undefined;
+  if (CP_WORKFLOW_STATUS_PATTERN.test(name.replace(/\s+/g, ''))) {
+    return { statusLabel: name, statusOnly: true };
+  }
+  const match = name.match(/^(.{1,40}?)[\s\-_—–:：]+(.+)$/);
+  if (!match) return undefined;
+  const supplierName = match[1].trim();
+  const statusLabel = match[2].trim();
+  if (!supplierName || !CP_WORKFLOW_STATUS_PATTERN.test(statusLabel.replace(/\s+/g, ''))) return undefined;
+  return { supplierName, statusLabel, statusOnly: false };
+}
+
+export function isCpWorkflowStatusResource(resource: Pick<Resource, 'name' | 'type'>): boolean {
+  return resource.type === 'cp' && Boolean(parseCpWorkflowAccountName(resource.name));
+}
+
 /** Extract supplier names from markers such as （CP全速）, (CP-全速), or 【CP：全速】. */
 export function extractCpSupplierNames(title: string): string[] {
   const names: string[] = [];

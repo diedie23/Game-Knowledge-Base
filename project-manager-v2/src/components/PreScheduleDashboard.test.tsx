@@ -35,6 +35,9 @@ vi.mock('../store/useStore', () => ({
 }));
 vi.mock('../services/moduleStaffingService', () => ({
   normalizeModuleName: (value?: string) => String(value || '').trim().toLowerCase(),
+  isStaffingAssignmentCompatible: (assignment: ModuleStaffingAssignment, resource: Resource) => (
+    assignment.role === 'base_pool' ? resource.type === 'base' : resource.type !== 'base'
+  ),
   calculateStaffingAvailability: () => ({
     nextAvailableDate: new Date('2026-12-29T00:00:00'),
     availableHoursNext10Days: 32,
@@ -122,6 +125,7 @@ describe('PreScheduleDashboard', () => {
       { id: 10, name: '小林', role: 'UX设计', status: 'active' } as Resource,
       { id: 11, name: '小陈', role: 'UI设计', status: 'active' } as Resource,
       { id: 12, name: '小赵', role: '程序开发', status: 'active' } as Resource,
+      { id: 13, name: '外部供应商', role: 'CP-UI设计', type: 'cp', status: 'active' } as Resource,
     ];
     state.assignments = [
       assignment({ id: 1, resourceId: 10, stage: 'interaction', role: 'primary' }),

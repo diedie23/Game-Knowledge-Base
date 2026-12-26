@@ -161,11 +161,11 @@ function App() {
 
         // Run the expensive resource cleanup once per migration version. Keeping
         // it out of every startup avoids scanning all tasks/resources on refresh.
-        const resourceMaintenanceKey = 'project-manager-v2:resource-maintenance:v1';
+        const resourceMaintenanceKey = 'project-manager-v2:resource-maintenance:v2';
         if (localStorage.getItem(resourceMaintenanceKey) !== 'done') {
           const resourceRepair = await repairResourceData();
           localStorage.setItem(resourceMaintenanceKey, 'done');
-          if (resourceRepair.mergedResources > 0 || resourceRepair.removedLegacyResources > 0) {
+          if (resourceRepair.mergedResources > 0 || resourceRepair.removedLegacyResources > 0 || resourceRepair.reclassifiedBaseResources > 0) {
             console.warn('[App] Resource data repaired:', resourceRepair);
           }
         }

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { ModuleStaffingAssignment, Resource, ResourceCapacity, Task } from '../types';
-import { calculateStaffingAvailability, getModuleStaffingMatch, getModuleStageAssignments, isModuleStaffingActive, normalizeModuleName } from './moduleStaffingService';
+import { calculateStaffingAvailability, getModuleStaffingMatch, getModuleStageAssignments, isModuleStaffingActive, isStaffingAssignmentCompatible, normalizeModuleName } from './moduleStaffingService';
 import { buildTapdScheduleSuggestion } from './tapdPlanningAssistant';
 
 const day = new Date('2026-12-26T09:00:00');
@@ -100,6 +100,22 @@ describe('module staffing rules', () => {
     expect(result.nextAvailableDate?.toDateString()).toBe(new Date('2026-12-28').toDateString());
     expect(result.nextAvailableHours).toBe(2);
     expect(result.availableHoursNext10Days).toBe(38);
+  });
+
+  it('keeps visual primary/secondary roles in the internal pool and base support in the base pool', () => {
+    const internal = { id: 2, name: '正子视觉', role: 'UI设计', type: 'internal' } as Resource;
+    const base = { id: 3, name: '基地视觉', role: 'UI设计', type: 'base' } as Resource;
+    expect(isStaffingAssignmentCompatible(assignment({ stage: 'ui_design', role: 'primary' }), internal)).toBe(true);
+    expect(isStaffingAssignmentCompatible(assignment({ stage: 'ui_design', role: 'secondary' }), base)).toBe(false);
+    expect(isStaffingAssignmentCompatible(assignment({ stage: 'ui_design', role: 'base_pool' }), base)).toBe(true);
+    expect(isStaffingAssignmentCompatible(assignment({ stage: 'ui_design', role: 'base_pool' }), internal)).toBe(false);
+    expect(getModuleStaffingMatch(
+      task({ title: '【视觉设计】战斗界面' }),
+      'ui_design',
+      base,
+      [assignment({ stage: 'ui_design', resourceId: 3, role: 'primary' })],
+      day,
+    )).toMatchObject({ label: '跨模块临时支援', requiresReview: true });
   });
 
   it('marks visual base-pool support for confirmation', () => {

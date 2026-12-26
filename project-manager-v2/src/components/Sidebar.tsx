@@ -740,7 +740,7 @@ export function Sidebar({ collapsed = false, onToggle }: SidebarProps) {
                                     <Building2 size={12} className={resourceType === 'cp' ? 'text-emerald-400/70 shrink-0' : 'text-amber-400/70 shrink-0'} />
                                   )}
                                   <div className={`text-[10px] font-semibold uppercase tracking-widest ${resourceType === 'cp' ? 'text-emerald-400/70' : resourceType === 'base' ? 'text-amber-400/70' : 'text-indigo-400/60'}`}>
-                                    {resourceType === 'cp' ? 'CP供应商' : resourceType === 'base' ? '基地人员' : '内部成员'} ({typeCount})
+                                    {resourceType === 'cp' ? 'CP供应商' : resourceType === 'base' ? '基地人员' : '正子公司'} ({typeCount})
                                   </div>
                                   <div className={`flex-1 h-px ${resourceType === 'cp' ? 'bg-emerald-500/15' : resourceType === 'base' ? 'bg-amber-500/15' : 'bg-indigo-500/10'}`} />
                                 </div>

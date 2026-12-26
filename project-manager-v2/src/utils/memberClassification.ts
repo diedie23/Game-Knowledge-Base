@@ -122,8 +122,18 @@ export function classifyTapdMember(
   const baseIndex = compactGroups.findIndex(group => /基地/.test(group));
   const cpIndex = compactGroups.findIndex(group => /(?:^|[^正式])(?:CP|供应商|外包|合作方|外协|第三方|厂商)/i.test(group));
 
-  // A named supplier group is authoritative: it is an external CP account,
-  // even when the same user also belongs to a UX role group.
+  // 基地归属优先于通用 CP 标签。部分 TAPD 工作区会同时返回“基地人员”和
+  // “CP供应商”这类宽泛分组；此时人员来源必须保留为基地，不能混入正子或 CP。
+  if (baseIndex >= 0) {
+    return {
+      type: 'base',
+      group: tapdGroup,
+      role: defaultRole,
+      workforceType: groups[baseIndex] || '基地人员',
+    };
+  }
+
+  // A named supplier group is authoritative when no base ownership exists.
   if (supplierTestIndex >= 0 || cpIndex >= 0) {
     const supplierGroup = groups[supplierTestIndex >= 0 ? supplierTestIndex : cpIndex] || '';
     const nameSupplier = memberName.trim().match(/^([^—_ -]+)[—_ -]\s*.+$/)?.[1]?.trim();
@@ -136,17 +146,6 @@ export function classifyTapdMember(
       role,
       workforceType: '供应商',
       supplierAffiliation: supplierAffiliation || undefined,
-    };
-  }
-
-  // Base must be checked before the generic internal fallback. TAPD often
-  // returns "基地人员" as a separate role beside UX-视觉/UX-动效.
-  if (baseIndex >= 0) {
-    return {
-      type: 'base',
-      group: tapdGroup,
-      role: defaultRole,
-      workforceType: groups[baseIndex] || '基地人员',
     };
   }
 
