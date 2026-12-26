@@ -1,7 +1,7 @@
 import Dexie, { Table } from 'dexie';
 import type { Task, Resource, Project, TapdConfig, ChangeLog, SyncMeta, SyncConflict, ChangeSnapshot } from '../types';
 import type { ProjectNote } from '../types/projectNote';
-import type { ResourceCapacity, RiskRecord } from '../types/scheduling';
+import type { ModuleStaffingAssignment, ResourceCapacity, RiskRecord } from '../types/scheduling';
 import { configContainsTapdWorkspace, createTapdSyncId, parseTapdWorkspaceIds } from '../utils/tapdIdentity';
 
 // Re-export all types so existing consumers can still import from db.ts
@@ -20,6 +20,7 @@ export class LocalProjectManagerDB extends Dexie {
   projectNotes!: Table<ProjectNote, number>;
   resourceCapacities!: Table<ResourceCapacity, number>;
   riskRecords!: Table<RiskRecord, number>;
+  moduleStaffingAssignments!: Table<ModuleStaffingAssignment, number>;
 
   constructor() {
     super('LocalProjectManagerV2DB');
@@ -641,6 +642,23 @@ export class LocalProjectManagerDB extends Dexie {
           ].join('|');
         }
       });
+    });
+
+    // Version 33: Add project-scoped module staffing rules for fixed interaction
+    // ownership and visual primary/secondary/base-pool collaboration.
+    this.version(33).stores({
+      tasks: '++id, title, status, priority, *assigneeIds, startDate, endDate, projectId, parentId, syncId, updatedAt, tapdId, tapdWorkspaceId, sortOrder, workCategory, completedAt, module, [projectId+syncId], [projectId+tapdId], [projectId+parentId], [projectId+updatedAt]',
+      resources: '++id, name, role, sortOrder, type, avatarStyle, status, joinDate, departDate, tapdAccount, group',
+      resourceCapacities: 'resourceId, updatedAt',
+      riskRecords: '++id, &riskId, projectId, status, ownerId, updatedAt, [projectId+status]',
+      moduleStaffingAssignments: '++id, projectId, moduleName, stage, resourceId, role, active, updatedAt, [projectId+moduleName], [projectId+moduleName+stage], [projectId+resourceId]',
+      projects: '++id, name, status',
+      tapdConfigs: '++id, workspaceId, projectId, authMode',
+      changeLogs: '++id, table, recordId, projectId, action, timestamp, synced, [synced+timestamp], [projectId+synced+timestamp]',
+      syncMeta: '++id, source, projectId, [source+projectId]',
+      syncConflicts: '++id, table, recordId, projectId, detectedAt, resolvedAt, resolution, conflictKey, [table+recordId+resolution], [projectId+resolvedAt]',
+      changeSnapshots: 'id, date',
+      projectNotes: '++id, title, category, createdAt, updatedAt, pinned, projectId, *tags'
     });
   }
 }

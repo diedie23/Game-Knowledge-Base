@@ -84,6 +84,30 @@ export interface ResourceCapacity {
   updatedAt: number;
 }
 
+/** 模块人员在预排期中的职责，不等同于成员的人力归属。 */
+export type ModuleStaffingRole = 'primary' | 'secondary' | 'backup' | 'base_pool';
+
+/**
+ * 项目级模块人员归属。用于表达交互固定负责人，以及视觉“1正+1子+1基地”。
+ * 同一人员可在不同模块、阶段承担不同职责。
+ */
+export interface ModuleStaffingAssignment {
+  id?: number;
+  projectId: number;
+  moduleName: string;
+  stage: UxStage;
+  resourceId: number;
+  role: ModuleStaffingRole;
+  /** 该人员可分配给当前模块的容量比例，范围 0-1。 */
+  allocationRatio: number;
+  /** 作为正负责人时，为协作/基地执行任务预留的评审比例，范围 0-1。 */
+  reviewRatio: number;
+  effectiveFrom?: string;
+  effectiveTo?: string;
+  active: boolean;
+  updatedAt: number;
+}
+
 export interface ScheduleRisk {
   type: 'overload' | 'deadline' | 'dependency' | 'wip_limit' | 'unassigned';
   level: 'low' | 'medium' | 'high';

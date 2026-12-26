@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { AlertCircle, ArrowRight, CalendarClock, Check, ChevronLeft, ChevronRight, Copy, ExternalLink, GitBranch, LocateFixed, RefreshCw, Search, ShieldAlert, UserRoundX, X } from 'lucide-react';
-import type { ProjectCalendarConfig, Resource, Task } from '../types';
+import type { ModuleStaffingAssignment, ProjectCalendarConfig, Resource, Task } from '../types';
 import type { ResourceCapacity } from '../types/scheduling';
 import { assessTapdScheduleReadiness, buildBatchTapdScheduleSuggestions, buildDemandSchedulePlan, buildTapdPlanningItems, buildTapdPlanningSummary, buildTapdScheduleSuggestion, findDemandForTask, formatTapdAdjustmentChecklist, getTapdScheduleDecision, getTapdScheduleDecisionLabel, latestTapdSyncAt } from '../services/tapdPlanningAssistant';
 import { applyScheduleChanges } from '../services/scheduleChangeService';
@@ -15,6 +15,7 @@ interface Props {
   tasks: Task[];
   resources: Resource[];
   capacities: ResourceCapacity[];
+  moduleStaffingAssignments: ModuleStaffingAssignment[];
   calendarConfig?: ProjectCalendarConfig;
 }
 
@@ -48,7 +49,7 @@ function syncFreshness(timestamp: number | null) {
   return { label: `${hours} 小时前同步，建议刷新`, tone: 'text-red-300 bg-red-500/10 border-red-500/20' };
 }
 
-export function DashboardTapdPlanner({ tasks, resources, capacities, calendarConfig }: Props) {
+export function DashboardTapdPlanner({ tasks, resources, capacities, moduleStaffingAssignments, calendarConfig }: Props) {
   const { setCurrentView, setHighlightedTaskIds, openTapdModal, openTaskModal } = useStore();
   const [filter, setFilter] = useState<QueueFilter>('all');
   const [focusFilter, setFocusFilter] = useState<FocusFilter>('action');
@@ -88,8 +89,8 @@ export function DashboardTapdPlanner({ tasks, resources, capacities, calendarCon
     readiness: assessTapdScheduleReadiness(item.task, item.tags, resources),
   })), [planningItems, resources]);
   const allSuggestions = useMemo(
-    () => buildBatchTapdScheduleSuggestions(planningEntries, tasks, resources, today, capacities, calendarConfig),
-    [planningEntries, tasks, resources, today, capacities, calendarConfig],
+    () => buildBatchTapdScheduleSuggestions(planningEntries, tasks, resources, today, capacities, calendarConfig, moduleStaffingAssignments),
+    [planningEntries, tasks, resources, today, capacities, calendarConfig, moduleStaffingAssignments],
   );
   const suggestionsGeneratedAt = useMemo(() => Date.now(), [planningEntries, tasks, resources, today, capacities]);
   const planningSummary = useMemo(
@@ -173,8 +174,8 @@ export function DashboardTapdPlanner({ tasks, resources, capacities, calendarCon
     const anchor = selectedItems[0];
     if (!anchor || selectedItems.length < 2) return null;
     const demand = findDemandForTask(anchor.task, tasks, hierarchy);
-    return buildDemandSchedulePlan(demand, planningItems, tasks, resources, today, capacities, calendarConfig);
-  }, [selectedItems, planningItems, tasks, resources, today, capacities, hierarchy, calendarConfig]);
+    return buildDemandSchedulePlan(demand, planningItems, tasks, resources, today, capacities, calendarConfig, moduleStaffingAssignments);
+  }, [selectedItems, planningItems, tasks, resources, today, capacities, hierarchy, calendarConfig, moduleStaffingAssignments]);
   const scenarioImpact = useMemo(() => {
     if (!selectedItems.length) return null;
     const proposedStarts = applicableSelectedItems.map(item => item.suggestion.startDate.getTime());
@@ -459,6 +460,7 @@ export function DashboardTapdPlanner({ tasks, resources, capacities, calendarCon
                   <span className={`rounded border px-1.5 py-0.5 text-[9px] font-semibold ${decisionStyle}`}>{getTapdScheduleDecisionLabel(decision)}</span>
                   <span className="rounded border border-gray-700 bg-gray-800/70 px-1.5 py-0.5 text-[9px] text-gray-300">{getPriorityLabel(item.task.priority)}</span>
                   <span className={`rounded border px-1.5 py-0.5 text-[9px] font-medium ${CONFIDENCE_STYLE[suggestion.confidenceLevel]}`}>置信度 {suggestion.confidence}%</span>
+                  {suggestion.staffingLabel && <span className={`rounded border px-1.5 py-0.5 text-[9px] ${suggestion.moduleConfigured ? 'border-cyan-500/25 bg-cyan-500/10 text-cyan-200' : 'border-gray-700 bg-gray-800/70 text-gray-400'}`}>{suggestion.staffingLabel}</span>}
                   <span className="text-[10px] text-gray-500">{assignees}</span>
                 </div>
                 {demand.id !== item.task.id && <div className="mb-1 flex items-center gap-1.5 text-[10px] text-cyan-300/80"><GitBranch size={10} /><button type="button" onClick={() => demand.externalUrl ? window.open(demand.externalUrl, '_blank', 'noopener,noreferrer') : openTaskModal(demand.id)} className="max-w-[75%] truncate hover:text-cyan-200" title={demand.title}>{demand.title}</button><button type="button" onClick={() => selectSameDemand(item.task)} className="ml-auto rounded bg-cyan-500/10 px-1.5 py-0.5 text-cyan-300 hover:bg-cyan-500/20">整组排期</button></div>}
@@ -472,6 +474,7 @@ export function DashboardTapdPlanner({ tasks, resources, capacities, calendarCon
                 </div>
                 <div className="mt-2 grid grid-cols-2 gap-1.5 text-[10px]">
                   <div className="rounded-md border border-white/[0.05] bg-black/10 px-2 py-1.5"><span className="text-gray-500">工种</span><span className="ml-2 font-medium text-gray-300">{suggestion.stage ? STAGE_LABEL[suggestion.stage] : '待确认'}</span></div>
+                  <div className="rounded-md border border-white/[0.05] bg-black/10 px-2 py-1.5"><span className="text-gray-500">模块归属</span><span className={`ml-2 font-medium ${suggestion.moduleConfigured ? 'text-cyan-200' : 'text-orange-300'}`}>{suggestion.staffingLabel || '待配置'}{suggestion.allocationRatio ? ` · ${Math.round(suggestion.allocationRatio * 100)}%投入` : ''}</span></div>
                   <div className="rounded-md border border-white/[0.05] bg-black/10 px-2 py-1.5"><span className="text-gray-500">工期</span><span className="ml-2 font-medium text-gray-300">{suggestion.durationDays} 个工作日 · {estimateLabel}</span></div>
                   <div className="rounded-md border border-white/[0.05] bg-black/10 px-2 py-1.5"><span className="text-gray-500">人员负载</span><span className="ml-2 font-medium text-gray-300">{Math.round(suggestion.currentPeakUtilization * 100)}% → {Math.round(suggestion.peakUtilization * 100)}% · 日产能 {suggestion.effectiveDailyHours.toFixed(1)}h</span></div>
                   <div className={`rounded-md border px-2 py-1.5 ${suggestion.parentDeadlineStatus === 'late' ? 'border-red-500/20 bg-red-500/[0.06] text-red-300' : 'border-white/[0.05] bg-black/10 text-gray-300'}`}><span className="text-gray-500">截止影响</span><span className="ml-2 font-medium">{deadlineLabel}</span></div>

@@ -18,6 +18,7 @@ import { DashboardDemandRisks } from './DashboardDemandRisks';
 import { DashboardWeeklyReport } from './DashboardWeeklyReport';
 import { DashboardCapacityForecast } from './DashboardCapacityForecast';
 import { DashboardDataQuality } from './DashboardDataQuality';
+import { ModuleStaffingPanel } from './ModuleStaffingPanel';
 import { buildReleasePlanProgress, releasePlanDateValue, selectCurrentReleasePlan, type TapdReleasePlan } from '../services/releasePlanService';
 import { buildDemandRiskGroups } from '../services/tapdPlanningAssistant';
 import { getTaskIdentity } from '../utils/tapdIdentity';
@@ -58,6 +59,12 @@ export function Dashboard() {
     [resources],
   );
   const capacities = useLiveQuery(() => db.resourceCapacities.toArray()) || [];
+  const moduleStaffingAssignments = useLiveQuery(
+    () => selectedProjectId != null
+      ? db.moduleStaffingAssignments.where('projectId').equals(selectedProjectId).toArray()
+      : [],
+    [selectedProjectId],
+  ) || [];
   const riskRecords = useLiveQuery(
     () => selectedProjectId != null
       ? db.riskRecords.where('projectId').equals(selectedProjectId).toArray()
@@ -786,7 +793,9 @@ export function Dashboard() {
         </div>
       </div>
 
-      <DashboardTapdPlanner tasks={tasks} resources={resources} capacities={capacities} calendarConfig={projectCalendar} />
+      <ModuleStaffingPanel projectId={selectedProjectId || undefined} tasks={tasks} resources={resources} capacities={capacities} assignments={moduleStaffingAssignments} calendarConfig={projectCalendar} />
+
+      <DashboardTapdPlanner tasks={tasks} resources={resources} capacities={capacities} moduleStaffingAssignments={moduleStaffingAssignments} calendarConfig={projectCalendar} />
 
       <DashboardDataQuality tasks={tasks} resources={resources} />
 
